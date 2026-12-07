@@ -1,0 +1,360 @@
+import { useEffect, useState } from 'react';
+import { api } from '../api';
+import { ShieldCheck, Train, UserPlus, LogIn } from 'lucide-react';
+
+export default function AuthPage({ config, onAuthSuccess }) {
+  const [mode, setMode] = useState('login'); // 'login' | 'signup'
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [name, setName] = useState('');
+  const [employeeId, setEmployeeId] = useState('');
+  const [role, setRole] = useState('MAINTENANCE_SUPERVISOR');
+  const [state, setState] = useState('Maharashtra');
+  const [depot, setDepot] = useState('Kalyan Electric Loco Shed');
+  const [specialty, setSpecialty] = useState('TRACTION_MOTOR');
+
+  const [availability, setAvailability] = useState({
+    railwayBoardTaken: false,
+    takenSupervisorStates: [],
+  });
+  const [demoAccounts, setDemoAccounts] = useState([]);
+  const [error, setError] = useState('');
+  const [loading, setLoading] = useState(false);
+
+  const statesList = config?.statesAndDepots || [];
+  const selectedStateObj = statesList.find((s) => s.state === state);
+  const depotsForState = selectedStateObj?.depots || [];
+
+  useEffect(() => {
+    api.getSlotAvailability().then(setAvailability).catch(() => {});
+    api.getDemoAccounts().then((res) => setDemoAccounts(res.users || [])).catch(() => {});
+  }, []);
+
+  useEffect(() => {
+    if (depotsForState.length > 0 && !depotsForState.includes(depot)) {
+      setDepot(depotsForState[0]);
+    }
+  }, [state, depotsForState, depot]);
+
+  // If signing up as Maintenance Supervisor and the current state is already taken, auto-select the first available state
+  useEffect(() => {
+    if (
+      mode === 'signup' &&
+      role === 'MAINTENANCE_SUPERVISOR' &&
+      availability.takenSupervisorStates.includes(state) &&
+      statesList.length > 0
+    ) {
+      const firstOpen = statesList.find(
+        (z) => !availability.takenSupervisorStates.includes(z.state)
+      );
+      if (firstOpen) {
+        setState(firstOpen.state);
+      }
+    }
+  }, [mode, role, state, availability.takenSupervisorStates, statesList]);
+
+  async function handleSubmit(e) {
+    e.preventDefault();
+    setError('');
+    setLoading(true);
+    try {
+      if (mode === 'login') {
+        const data = await api.login({ email, password });
+        onAuthSuccess(data.token, data.user);
+      } else {
+        const data = await api.signup({
+          name,
+          email,
+          password,
+          role,
+          state: role === 'RAILWAY_BOARD' ? null : state,
+          depot: role === 'ASSISTANT_SUPERVISOR' || role === 'MAINTENANCE_ENGINEER' ? depot : null,
+          specialty: role === 'MAINTENANCE_ENGINEER' ? specialty : null,
+          employeeId,
+        });
+        onAuthSuccess(data.token, data.user);
+      }
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function quickLogin(demoEmail) {
+    setError('');
+    setLoading(true);
+    try {
+      const data = await api.login({ email: demoEmail, password: 'Loco@123' });
+      onAuthSuccess(data.token, data.user);
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  // Highlight one representative account per role/tier for easy 1-click workflow testing
+  const featuredAccounts = [
+    demoAccounts.find((u) => u.role === 'RAILWAY_BOARD'),
+    demoAccounts.find((u) => u.role === 'MAINTENANCE_SUPERVISOR' && u.state === 'Maharashtra'),
+    demoAccounts.find((u) => u.role === 'ASSISTANT_SUPERVISOR' && u.depot === 'Kalyan Electric Loco Shed'),
+    demoAccounts.find(
+      (u) =>
+        u.role === 'MAINTENANCE_ENGINEER' &&
+        u.depot === 'Kalyan Electric Loco Shed' &&
+        u.specialty === 'TRACTION_MOTOR'
+    ),
+    demoAccounts.find(
+      (u) =>
+        u.role === 'MAINTENANCE_ENGINEER' &&
+        u.depot === 'Kalyan Electric Loco Shed' &&
+        u.specialty === 'GEARBOX'
+    ),
+    demoAccounts.find((u) => u.role === 'MAINTENANCE_SUPERVISOR' && u.state === 'Gujarat'),
+    demoAccounts.find((u) => u.role === 'ASSISTANT_SUPERVISOR' && u.state === 'Gujarat'),
+  ].filter(Boolean);
+
+  return (
+    <div className="auth-wrapper">
+      <div className="auth-container">
+        <div className="auth-left">
+          <div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 14, marginBottom: 18 }}>
+              <img
+                src="/locopulse-logo.jpeg"
+                alt="LocoPulse Logo"
+                style={{ width: 120, borderRadius: 10, border: '1px solid #e2e8f0' }}
+              />
+              <div>
+                <h1 style={{ margin: 0, fontSize: '1.45rem', color: 'var(--navy)' }}>
+                  LocoPulse 
+                </h1>
+                <p style={{ margin: '4px 0 0', fontSize: '0.84rem', color: 'var(--muted)' }}>
+                  Railway Locomotive Predictive Maintenance & Role-Based Dispatch
+                </p>
+              </div>
+            </div>
+
+            <div className="alert-banner alert-info" style={{ marginBottom: 16 }}>
+              <strong>Hierarchy Rules Enforced:</strong>
+              <ul style={{ margin: '6px 0 0 18px', padding: 0, fontSize: '0.8rem', lineHeight: 1.5 }}>
+                <li>
+                  <strong>Railway Board Management:</strong> Single-man global access & train scheduling
+                </li>
+                <li>
+                  <strong>Maintenance Supervisor:</strong> Strictly 1 per State/Zone
+                </li>
+                <li>
+                  <strong>Assistant Maintenance Supervisor:</strong> Workshop Depot level (multiple per state)
+                </li>
+                <li>
+                  <strong>Maintenance Engineer:</strong> Traction Motor, Transformer, Gearbox, Cooling, Braking
+                </li>
+              </ul>
+            </div>
+
+            <div style={{ marginTop: 12 }}>
+              <div
+                style={{
+                  fontSize: '0.78rem',
+                  fontWeight: 700,
+                  textTransform: 'uppercase',
+                  color: 'var(--muted)',
+                  marginBottom: 8,
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 6,
+                }}
+              >
+                <ShieldCheck size={15} /> Quick Demo Login (Password: Loco@123)
+              </div>
+
+              {featuredAccounts.map((acc) => (
+                <button
+                  key={acc.email}
+                  type="button"
+                  className="demo-chip"
+                  disabled={loading}
+                  onClick={() => quickLogin(acc.email)}
+                >
+                  <div>
+                    <div style={{ fontWeight: 700, color: 'var(--navy)' }}>{acc.name}</div>
+                    <div style={{ fontSize: '0.72rem', color: 'var(--muted)' }}>
+                      {acc.email} {acc.state ? `• ${acc.state}` : ''} {acc.depot ? `• ${acc.depot}` : ''}
+                    </div>
+                  </div>
+                  <span className="status-badge status-INFO">
+                    {config?.roleLabels?.[acc.role] || acc.role}
+                  </span>
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div style={{ fontSize: '0.75rem', color: 'var(--muted)', marginTop: 14 }}>
+            <Train size={13} style={{ verticalAlign: 'middle', marginRight: 5 }} />
+            Node 1: Physical 12V DC Traction Motor (ESP32) + Simulated Subsystems • Nodes 2–5: Simulated
+            <h1>Developed by Sunny Saini</h1>
+          </div>
+        </div>
+
+        <div className="auth-right">
+          <div style={{ display: 'flex', gap: 8, marginBottom: 20 }}>
+            <button
+              type="button"
+              className={`btn ${mode === 'login' ? 'btn-primary' : 'btn-outline'}`}
+              style={{ flex: 1, justifyContent: 'center' }}
+              onClick={() => {
+                setMode('login');
+                setError('');
+              }}
+            >
+              <LogIn size={16} /> Login
+            </button>
+            <button
+              type="button"
+              className={`btn ${mode === 'signup' ? 'btn-primary' : 'btn-outline'}`}
+              style={{ flex: 1, justifyContent: 'center' }}
+              onClick={() => {
+                setMode('signup');
+                setError('');
+              }}
+            >
+              <UserPlus size={16} /> Sign Up
+            </button>
+          </div>
+
+          {error && <div className="alert-banner alert-error">{error}</div>}
+
+          <form onSubmit={handleSubmit}>
+            {mode === 'signup' && (
+              <>
+                <div className="form-group">
+                  <label>Full Name</label>
+                  <input
+                    className="form-control"
+                    required
+                    value={name}
+                    onChange={(e) => setName(e.target.value)}
+                    placeholder="e.g. Sunny Saini"
+                  />
+                </div>
+
+                <div className="form-group">
+                  <label>Employee / Badge ID (Optional)</label>
+                  <input
+                    className="form-control"
+                    value={employeeId}
+                    onChange={(e) => setEmployeeId(e.target.value)}
+                    placeholder="e.g. Rail-Emp-Id"
+                  />
+                </div>
+
+                <div className="form-group">
+                  <label>Role</label>
+                  <select className="form-control" value={role} onChange={(e) => setRole(e.target.value)}>
+                    <option value="RAILWAY_BOARD" disabled={availability.railwayBoardTaken}>
+                      Railway Board Management (Single-Man){availability.railwayBoardTaken ? ' — Slot Taken' : ''}
+                    </option>
+                    <option value="MAINTENANCE_SUPERVISOR">
+                      Maintenance Supervisor (1 Per State/Zone)
+                    </option>
+                    <option value="ASSISTANT_SUPERVISOR">
+                      Assistant Maintenance Supervisor (Depot Level)
+                    </option>
+                    <option value="MAINTENANCE_ENGINEER">
+                      Maintenance Engineer (Under AMS)
+                    </option>
+                  </select>
+                </div>
+
+                {role !== 'RAILWAY_BOARD' && (
+                  <div className="form-group">
+                    <label>State / Railway Zone</label>
+                    <select className="form-control" value={state} onChange={(e) => setState(e.target.value)}>
+                      {statesList.map((z) => {
+                        const taken =
+                          role === 'MAINTENANCE_SUPERVISOR' &&
+                          availability.takenSupervisorStates.includes(z.state);
+                        return (
+                          <option key={z.state} value={z.state} disabled={taken}>
+                            {z.state} ({z.zoneCode}) — {z.zoneName}
+                            {taken ? ' [Supervisor Already Exists]' : ''}
+                          </option>
+                        );
+                      })}
+                    </select>
+                  </div>
+                )}
+
+                {(role === 'ASSISTANT_SUPERVISOR' || role === 'MAINTENANCE_ENGINEER') && (
+                  <div className="form-group">
+                    <label>Workshop Depot</label>
+                    <select className="form-control" value={depot} onChange={(e) => setDepot(e.target.value)}>
+                      {depotsForState.map((d) => (
+                        <option key={d} value={d}>
+                          {d}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
+
+                {role === 'MAINTENANCE_ENGINEER' && (
+                  <div className="form-group">
+                    <label>Maintenance Engineer Specialty</label>
+                    <select
+                      className="form-control"
+                      value={specialty}
+                      onChange={(e) => setSpecialty(e.target.value)}
+                    >
+                      {Object.entries(config?.specialtyLabels || {}).map(([key, label]) => (
+                        <option key={key} value={key}>
+                          {label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
+              </>
+            )}
+
+            <div className="form-group">
+              <label>Email Address</label>
+              <input
+                type="email"
+                className="form-control"
+                required
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                placeholder="name@locopulse.in"
+              />
+            </div>
+
+            <div className="form-group">
+              <label>Password</label>
+              <input
+                type="password"
+                className="form-control"
+                required
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                placeholder="Enter password"
+              />
+            </div>
+
+            <button
+              type="submit"
+              className="btn btn-primary"
+              disabled={loading}
+              style={{ width: '100%', justifyContent: 'center', padding: '11px 16px', marginTop: 6 }}
+            >
+              {loading ? 'Please wait...' : mode === 'login' ? 'Sign In to LocoPulse' : 'Register Account'}
+            </button>
+          </form>
+        </div>
+      </div>
+    </div>
+  );
+}

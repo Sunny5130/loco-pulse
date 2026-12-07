@@ -1,0 +1,126 @@
+import mongoose from 'mongoose';
+import { WORKFLOW_STATUS, ENGINEER_SPECIALTIES } from '../config/constants.js';
+
+const historyEntrySchema = new mongoose.Schema(
+  {
+    status: { type: String, required: true },
+    actorId: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
+    actorName: { type: String, default: 'System Telemetry Monitor' },
+    actorRole: { type: String, default: 'SYSTEM' },
+    note: { type: String, default: '' },
+    timestamp: { type: Date, default: Date.now },
+  },
+  { _id: false }
+);
+
+const maintenanceRequestSchema = new mongoose.Schema(
+  {
+    ticketCode: {
+      type: String,
+      required: true,
+      unique: true,
+    },
+    nodeId: {
+      type: String,
+      required: true,
+      index: true,
+    },
+    locomotiveName: {
+      type: String,
+      required: true,
+    },
+    state: {
+      type: String,
+      required: true,
+      index: true,
+    },
+    zoneCode: {
+      type: String,
+      required: true,
+    },
+    trainLocation: {
+      type: String,
+      required: true,
+    },
+    workshopDepot: {
+      type: String,
+      required: true,
+      index: true,
+    },
+    subsystem: {
+      type: String,
+      required: true,
+      enum: ['traction_motor', 'gearbox', 'transformer', 'cooling_system', 'braking_system'],
+    },
+    requiredSpecialty: {
+      type: String,
+      required: true,
+      enum: Object.values(ENGINEER_SPECIALTIES),
+    },
+    severity: {
+      type: String,
+      enum: ['WARNING', 'CRITICAL'],
+      required: true,
+    },
+    source: {
+      type: String,
+      enum: ['PHYSICAL_ESP32', 'SIMULATED'],
+      default: 'SIMULATED',
+    },
+    faultSummary: {
+      type: String,
+      required: true,
+    },
+    triggerReadings: {
+      type: mongoose.Schema.Types.Mixed,
+      default: {},
+    },
+    status: {
+      type: String,
+      enum: Object.values(WORKFLOW_STATUS),
+      default: WORKFLOW_STATUS.DETECTED,
+      index: true,
+    },
+    // Role Assignments
+    supervisorId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'User',
+      default: null,
+    },
+    assistantSupervisorId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'User',
+      default: null,
+    },
+    engineerId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'User',
+      default: null,
+    },
+    scheduledById: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'User',
+      default: null,
+    },
+    // Engineer Repair Details
+    repairReport: {
+      rootCause: { type: String, default: '' },
+      actionTaken: { type: String, default: '' },
+      partsReplaced: { type: String, default: '' },
+      completedAt: { type: Date, default: null },
+    },
+    // Train Scheduling Info (by Railway Board Management)
+    trainScheduleId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'TrainSchedule',
+      default: null,
+    },
+    history: {
+      type: [historyEntrySchema],
+      default: [],
+    },
+  },
+  { timestamps: true }
+);
+
+export const MaintenanceRequest = mongoose.model('MaintenanceRequest', maintenanceRequestSchema);

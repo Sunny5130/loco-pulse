@@ -1,0 +1,20 @@
+# Dependencies
+node_modules/
+
+# Local MongoDB data
+data/
+
+# Environment files
+.env
+.env.*
+!.env.example
+
+# Vercel & IDE
+.vercel
+.vscode/
+.DS_Store
+Thumbs.db
+
+# Logs
+*.log
+npm-debug.log*
