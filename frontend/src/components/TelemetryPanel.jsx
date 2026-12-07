@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { api } from '../api';
+import { api, API_BASE } from '../api';
 import {
   Activity,
   AlertTriangle,
@@ -154,7 +154,7 @@ export default function TelemetryPanel({
                   </>
                 ) : (
                   <>
-                    ESP32 Endpoint: <code className="mono">{window.location.origin}/api/telemetry/ingest</code>
+                    ESP32 Endpoint: <code className="mono">{API_BASE.startsWith('http') ? API_BASE : `${window.location.origin}${API_BASE}`}/telemetry/ingest</code>
                   </>
                 )}
               </div>
@@ -257,7 +257,7 @@ export default function TelemetryPanel({
                   margin: 0,
                 }}
               >{`HTTP POST (Vercel / Cloud & Local):
-${window.location.origin}/api/telemetry/ingest
+${API_BASE.startsWith('http') ? API_BASE : `${window.location.origin}${API_BASE}`}/telemetry/ingest
 
 MQTT Broker (Local / Persistent Server):
 mqtt://<YOUR_PC_IP>:1883  |  Topic: locopulse/LOCO-01/traction_motor

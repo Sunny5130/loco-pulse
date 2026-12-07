@@ -53,6 +53,14 @@ app.use('/api', async (req, res, next) => {
   }
 });
 
+app.get('/', (_req, res) => {
+  res.json({
+    service: 'LocoPulse API',
+    status: 'OK',
+    health: '/api/health',
+  });
+});
+
 app.get('/api/health', async (_req, res) => {
   try {
     await connectDB();
