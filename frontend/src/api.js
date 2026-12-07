@@ -35,7 +35,7 @@ async function request(path, options = {}) {
   const contentType = res.headers.get('content-type') || '';
   if (contentType.includes('text/html')) {
     throw new Error(
-      'Backend API returned HTML instead of JSON. If frontend and backend are deployed separately on Vercel, set VITE_API_URL in your frontend Environment Variables and redeploy.'
+      'Backend API returned HTML instead of JSON. Verify that your backend /api routes are deployed and running.'
     );
   }
 

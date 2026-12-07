@@ -40,8 +40,6 @@ export async function ensureInitialized() {
   }
 }
 
-app.use('/',(req,res)=>{
-  res.send("backend is running")});
 // Ensure DB & seed are ready for serverless requests too
 app.use('/api', async (req, res, next) => {
   if (req.path === '/health') return next();
