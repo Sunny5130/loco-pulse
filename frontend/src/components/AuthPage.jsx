@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { api } from '../api';
 import { ShieldCheck, Train, UserPlus, LogIn } from 'lucide-react';
 
-export default function AuthPage({ config, onAuthSuccess }) {
+export default function AuthPage({ config, bootError, onAuthSuccess }) {
   const [mode, setMode] = useState('login'); // 'login' | 'signup'
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -21,13 +21,34 @@ export default function AuthPage({ config, onAuthSuccess }) {
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
 
-  const statesList = config?.statesAndDepots || [];
+  const statesList = Array.isArray(config?.statesAndDepots) ? config.statesAndDepots : [];
+  const takenStates = Array.isArray(availability?.takenSupervisorStates)
+    ? availability.takenSupervisorStates
+    : [];
+  const railwayBoardTaken = Boolean(availability?.railwayBoardTaken);
   const selectedStateObj = statesList.find((s) => s.state === state);
-  const depotsForState = selectedStateObj?.depots || [];
+  const depotsForState = Array.isArray(selectedStateObj?.depots) ? selectedStateObj.depots : [];
 
   useEffect(() => {
-    api.getSlotAvailability().then(setAvailability).catch(() => {});
-    api.getDemoAccounts().then((res) => setDemoAccounts(res.users || [])).catch(() => {});
+    api
+      .getSlotAvailability()
+      .then((res) => {
+        if (res && typeof res === 'object') {
+          setAvailability({
+            railwayBoardTaken: Boolean(res.railwayBoardTaken),
+            takenSupervisorStates: Array.isArray(res.takenSupervisorStates)
+              ? res.takenSupervisorStates
+              : [],
+          });
+        }
+      })
+      .catch((err) => {
+        setError((prev) => prev || err.message);
+      });
+    api
+      .getDemoAccounts()
+      .then((res) => setDemoAccounts(Array.isArray(res?.users) ? res.users : []))
+      .catch(() => {});
   }, []);
 
   useEffect(() => {
@@ -41,17 +62,15 @@ export default function AuthPage({ config, onAuthSuccess }) {
     if (
       mode === 'signup' &&
       role === 'MAINTENANCE_SUPERVISOR' &&
-      availability.takenSupervisorStates.includes(state) &&
+      takenStates.includes(state) &&
       statesList.length > 0
     ) {
-      const firstOpen = statesList.find(
-        (z) => !availability.takenSupervisorStates.includes(z.state)
-      );
+      const firstOpen = statesList.find((z) => !takenStates.includes(z.state));
       if (firstOpen) {
         setState(firstOpen.state);
       }
     }
-  }, [mode, role, state, availability.takenSupervisorStates, statesList]);
+  }, [mode, role, state, takenStates, statesList]);
 
   async function handleSubmit(e) {
     e.preventDefault();
@@ -225,7 +244,9 @@ export default function AuthPage({ config, onAuthSuccess }) {
             </button>
           </div>
 
-          {error && <div className="alert-banner alert-error">{error}</div>}
+          {(error || bootError) && (
+            <div className="alert-banner alert-error">{error || bootError}</div>
+          )}
 
           <form onSubmit={handleSubmit}>
             {mode === 'signup' && (
@@ -254,8 +275,8 @@ export default function AuthPage({ config, onAuthSuccess }) {
                 <div className="form-group">
                   <label>Role</label>
                   <select className="form-control" value={role} onChange={(e) => setRole(e.target.value)}>
-                    <option value="RAILWAY_BOARD" disabled={availability.railwayBoardTaken}>
-                      Railway Board Management (Single-Man){availability.railwayBoardTaken ? ' — Slot Taken' : ''}
+                    <option value="RAILWAY_BOARD" disabled={railwayBoardTaken}>
+                      Railway Board Management (Single-Man){railwayBoardTaken ? ' — Slot Taken' : ''}
                     </option>
                     <option value="MAINTENANCE_SUPERVISOR">
                       Maintenance Supervisor (1 Per State/Zone)
@@ -276,7 +297,7 @@ export default function AuthPage({ config, onAuthSuccess }) {
                       {statesList.map((z) => {
                         const taken =
                           role === 'MAINTENANCE_SUPERVISOR' &&
-                          availability.takenSupervisorStates.includes(z.state);
+                          takenStates.includes(z.state);
                         return (
                           <option key={z.state} value={z.state} disabled={taken}>
                             {z.state} ({z.zoneCode}) — {z.zoneName}

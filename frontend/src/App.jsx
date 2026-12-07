@@ -8,6 +8,7 @@ import { Activity, CalendarClock, ClipboardList, LogOut } from 'lucide-react';
 
 export default function App() {
   const [config, setConfig] = useState(null);
+  const [bootError, setBootError] = useState('');
   const [user, setUser] = useState(null);
   const [bootLoading, setBootLoading] = useState(true);
   const [activeTab, setActiveTab] = useState('telemetry'); // 'telemetry' | 'workflow' | 'schedules'
@@ -46,7 +47,8 @@ export default function App() {
           const meRes = await api.me();
           setUser(meRes.user);
         }
-      } catch {
+      } catch (err) {
+        setBootError(err.message || 'Unable to reach backend API.');
         setToken(null);
         setUser(null);
       } finally {
@@ -127,7 +129,7 @@ export default function App() {
   }
 
   if (!user) {
-    return <AuthPage config={config} onAuthSuccess={handleAuthSuccess} />;
+    return <AuthPage config={config} bootError={bootError} onAuthSuccess={handleAuthSuccess} />;
   }
 
   const openRequestsCount = requests.filter((r) => r.status !== 'SCHEDULED').length;
