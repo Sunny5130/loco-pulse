@@ -52,6 +52,11 @@ export const api = {
     const qs = new URLSearchParams(params).toString();
     return request(`/meta/personnel${qs ? `?${qs}` : ''}`);
   },
+  getPersonnelWithStats: (params = {}) => {
+    const qs = new URLSearchParams({ ...params, withStats: 'true' }).toString();
+    return request(`/meta/personnel?${qs}`);
+  },
+  getBoardAnalytics: () => request('/maintenance/analytics'),
   getSlotAvailability: () => request('/auth/slot-availability'),
   getDemoAccounts: () => request('/auth/demo-accounts'),
   login: (body) => request('/auth/login', { method: 'POST', body: JSON.stringify(body) }),

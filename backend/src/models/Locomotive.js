@@ -4,17 +4,29 @@ const subsystemStateSchema = new mongoose.Schema(
   {
     status: {
       type: String,
-      enum: ['NORMAL', 'WARNING', 'CRITICAL'],
+      enum: ['NORMAL', 'WARNING', 'CRITICAL', 'UNKNOWN'],
       default: 'NORMAL',
+    },
+    dataStatus: {
+      type: String,
+      default: 'UNKNOWN',
     },
     source: {
       type: String,
-      enum: ['PHYSICAL_ESP32', 'SIMULATED'],
+      enum: ['PHYSICAL_ESP32', 'SIMULATED', 'AWS_CLOUD'],
       default: 'SIMULATED',
     },
     latestValues: {
       type: mongoose.Schema.Types.Mixed,
       default: {},
+    },
+    parameterStatuses: {
+      type: mongoose.Schema.Types.Mixed,
+      default: {},
+    },
+    equipmentProfile: {
+      type: String,
+      default: '',
     },
     lastUpdatedAt: {
       type: Date,
@@ -68,6 +80,14 @@ const locomotiveSchema = new mongoose.Schema(
       type: String,
       enum: ['ACTIVE', 'MAINTENANCE_REQUIRED', 'IN_WORKSHOP', 'READY_FOR_SCHEDULING', 'SCHEDULED'],
       default: 'ACTIVE',
+    },
+    awsDataStatus: {
+      type: String,
+      default: 'UNKNOWN',
+    },
+    awsLastUpdatedAt: {
+      type: Date,
+      default: null,
     },
     subsystems: {
       traction_motor: { type: subsystemStateSchema, default: () => ({}) },

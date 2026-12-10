@@ -64,7 +64,7 @@ const maintenanceRequestSchema = new mongoose.Schema(
     },
     source: {
       type: String,
-      enum: ['PHYSICAL_ESP32', 'SIMULATED'],
+      enum: ['PHYSICAL_ESP32', 'SIMULATED', 'AWS_CLOUD'],
       default: 'SIMULATED',
     },
     faultSummary: {

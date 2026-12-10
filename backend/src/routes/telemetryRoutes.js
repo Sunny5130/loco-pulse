@@ -13,6 +13,13 @@ import {
   triggerOnDemandSimTick,
 } from '../services/simulatorService.js';
 import { getMqttStatus } from '../services/mqttService.js';
+import {
+  fetchAwsAlerts,
+  fetchAwsHistory,
+  getAwsCloudStatus,
+  isAwsCloudEnabled,
+  syncFromAwsCloud,
+} from '../services/awsCloudService.js';
 
 const router = express.Router();
 
@@ -58,7 +65,11 @@ router.post('/ingest', async (req, res) => {
  */
 router.get('/locomotives', requireAuth, async (req, res) => {
   try {
-    await triggerOnDemandSimTick().catch(() => {});
+    if (isAwsCloudEnabled()) {
+      await syncFromAwsCloud().catch(() => {});
+    } else {
+      await triggerOnDemandSimTick().catch(() => {});
+    }
     const locomotives = await Locomotive.find().sort({ nodeNumber: 1 }).lean();
     const enriched = locomotives.map((loco) => {
       const memEsp32 = loco.isPhysicalTractionNode ? getLastPhysicalPacketTime(loco.nodeId) : null;
@@ -79,6 +90,7 @@ router.get('/locomotives', requireAuth, async (req, res) => {
       locomotives: enriched,
       simulator: getSimulatorStatus(),
       mqtt: getMqttStatus(),
+      awsCloud: getAwsCloudStatus(),
     });
   } catch (err) {
     res.status(500).json({ error: err.message });
@@ -92,6 +104,15 @@ router.get('/history/:nodeId', requireAuth, async (req, res) => {
   try {
     const { nodeId } = req.params;
     const { subsystem, limit = 40 } = req.query;
+
+    if (isAwsCloudEnabled()) {
+      if (!subsystem) {
+        return res.json({ readings: [], source: 'AWS_CLOUD' });
+      }
+      const awsReadings = await fetchAwsHistory(nodeId, subsystem, limit);
+      return res.json({ readings: awsReadings, source: 'AWS_CLOUD' });
+    }
+
     const filter = { nodeId: nodeId.toUpperCase() };
     if (subsystem) filter.subsystem = subsystem;
 
@@ -100,9 +121,22 @@ router.get('/history/:nodeId', requireAuth, async (req, res) => {
       .limit(Math.min(Number(limit) || 40, 200))
       .lean();
 
-    res.json({ readings: readings.reverse() });
+    res.json({ readings: readings.reverse(), source: 'MONGODB' });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    res.status(err.status || 502).json({ error: err.message });
+  }
+});
+
+router.get('/aws-alerts', requireAuth, async (req, res) => {
+  try {
+    if (!isAwsCloudEnabled()) {
+      return res.json({ total_alerts: 0, alerts: [], enabled: false });
+    }
+    const { nodeId, limit = 25 } = req.query;
+    const data = await fetchAwsAlerts({ nodeId, limit });
+    res.json({ ...data, enabled: true });
+  } catch (err) {
+    res.status(err.status || 502).json({ error: err.message });
   }
 });
 
@@ -111,6 +145,11 @@ router.get('/history/:nodeId', requireAuth, async (req, res) => {
  */
 router.post('/trigger-fault', requireAuth, async (req, res) => {
   try {
+    if (isAwsCloudEnabled()) {
+      return res.status(400).json({
+        error: 'Local config fault simulation is disconnected while AWS Cloud mode is active.',
+      });
+    }
     const { nodeId = 'LOCO-01', subsystem = 'traction_motor', customMetrics } = req.body;
     const metrics = customMetrics || generateFaultPayload(subsystem);
     const source = nodeId === 'LOCO-01' && subsystem === 'traction_motor' ? 'PHYSICAL_ESP32' : 'SIMULATED';
@@ -137,6 +176,11 @@ router.post('/trigger-fault', requireAuth, async (req, res) => {
  * Toggle simulator options (e.g., turn on Node 1 Traction Motor fallback demo simulation when ESP32 isn't plugged in).
  */
 router.post('/simulator/config', requireAuth, (req, res) => {
+  if (isAwsCloudEnabled()) {
+    return res.status(400).json({
+      error: 'Local simulator is permanently disconnected in AWS Cloud mode.',
+    });
+  }
   const { enabled, node1Fallback } = req.body;
   const status = setSimulatorOptions({ enabled, node1Fallback });
   res.json({ simulator: status });
@@ -146,6 +190,7 @@ router.get('/status', requireAuth, (_req, res) => {
   res.json({
     simulator: getSimulatorStatus(),
     mqtt: getMqttStatus(),
+    awsCloud: getAwsCloudStatus(),
   });
 });
 

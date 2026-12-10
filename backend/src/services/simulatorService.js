@@ -1,6 +1,7 @@
 import { INITIAL_LOCOMOTIVES, PARAMETER_REGISTER } from '../config/constants.js';
 import { Locomotive } from '../models/Locomotive.js';
 import { getLastPhysicalPacketTime, ingestTelemetry } from './telemetryService.js';
+import { isAwsCloudEnabled } from './awsCloudService.js';
 
 let intervalId = null;
 let tickCounter = 0;
@@ -115,6 +116,10 @@ async function runSimulationTick() {
 
 export function startSimulator() {
   if (intervalId) return;
+  if (isAwsCloudEnabled()) {
+    console.log('[Simulator] Skipped because USE_AWS_CLOUD=true');
+    return;
+  }
   if (process.env.SIMULATOR_ENABLED === 'false') {
     console.log('[Simulator] Disabled via SIMULATOR_ENABLED=false');
     return;
@@ -166,7 +171,7 @@ let lastOnDemandTickAt = 0;
  * Runs a single simulated tick on demand when the background interval is not running (e.g. Vercel Serverless).
  */
 export async function triggerOnDemandSimTick() {
-  if (simulatorRunning || process.env.SIMULATOR_ENABLED === 'false') return;
+  if (simulatorRunning || isAwsCloudEnabled() || process.env.SIMULATOR_ENABLED === 'false') return;
   const now = Date.now();
   if (now - lastOnDemandTickAt < 2500) return;
   lastOnDemandTickAt = now;

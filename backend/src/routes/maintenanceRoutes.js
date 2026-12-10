@@ -51,6 +51,164 @@ router.get('/', requireAuth, async (req, res) => {
 });
 
 /**
+ * Zone-wise fleet & maintenance analytics for Railway Board Management (or state-scoped for Supervisors).
+ */
+router.get('/analytics', requireAuth, async (req, res) => {
+  try {
+    const { role, state: userState } = req.user;
+    const isGlobal = role === ROLES.RAILWAY_BOARD;
+    const locoFilter = isGlobal ? {} : userState ? { state: userState } : {};
+    const reqFilter = isGlobal ? {} : userState ? { state: userState } : {};
+
+    const [locomotives, requests] = await Promise.all([
+      Locomotive.find(locoFilter).sort({ nodeNumber: 1 }).lean(),
+      MaintenanceRequest.find(reqFilter)
+        .populate('supervisorId', 'name email state zoneCode')
+        .populate('assistantSupervisorId', 'name email state depot')
+        .populate('engineerId', 'name email depot specialty')
+        .populate('scheduledById', 'name email')
+        .populate('trainScheduleId')
+        .sort({ createdAt: -1 })
+        .lean(),
+    ]);
+
+    const openTicketsByNode = new Map();
+    for (const r of requests) {
+      if (r.status !== WORKFLOW_STATUS.SCHEDULED) {
+        const list = openTicketsByNode.get(r.nodeId) || [];
+        list.push(r);
+        openTicketsByNode.set(r.nodeId, list);
+      }
+    }
+
+    const zoneMap = new Map();
+
+    const getZoneBucket = (state, zoneCode) => {
+      const key = `${state}__${zoneCode}`;
+      if (!zoneMap.has(key)) {
+        zoneMap.set(key, {
+          state,
+          zoneCode,
+          totalTrains: 0,
+          runningTrains: 0,
+          healthyTrains: 0,
+          inMaintenanceTrains: 0,
+          criticalTrains: 0,
+          warningTrains: 0,
+          readyToScheduleTrains: 0,
+          openTicketsCount: 0,
+          completedTicketsCount: 0,
+          locomotives: [],
+        });
+      }
+      return zoneMap.get(key);
+    };
+
+    const summary = {
+      totalTrains: locomotives.length,
+      runningTrains: 0,
+      healthyTrains: 0,
+      inMaintenanceTrains: 0,
+      criticalTrains: 0,
+      warningTrains: 0,
+      readyToScheduleTrains: 0,
+      openTicketsCount: 0,
+      completedTicketsCount: 0,
+    };
+
+    for (const loco of locomotives) {
+      const subs = Object.values(loco.subsystems || {});
+      const hasCritical = subs.some((s) => s?.status === 'CRITICAL');
+      const hasWarning = !hasCritical && subs.some((s) => s?.status === 'WARNING');
+      const hasUnknown = !hasCritical && !hasWarning && subs.some((s) => s?.status === 'UNKNOWN');
+      const worstSeverity = hasCritical
+        ? 'CRITICAL'
+        : hasWarning
+        ? 'WARNING'
+        : hasUnknown
+        ? 'UNKNOWN'
+        : 'NORMAL';
+
+      const nodeOpenTickets = openTicketsByNode.get(loco.nodeId) || [];
+      const isReady =
+        loco.operationalStatus === 'READY_FOR_SCHEDULING' ||
+        nodeOpenTickets.some((t) => t.status === WORKFLOW_STATUS.SUPERVISOR_ACCEPTED);
+      const isInMaintenance =
+        !isReady &&
+        (loco.operationalStatus === 'MAINTENANCE_REQUIRED' ||
+          loco.operationalStatus === 'IN_WORKSHOP' ||
+          nodeOpenTickets.length > 0);
+      const isRunning = !isInMaintenance && !isReady;
+      const isHealthy = worstSeverity === 'NORMAL' && !isInMaintenance;
+
+      const bucket = getZoneBucket(loco.state, loco.zoneCode);
+      bucket.totalTrains += 1;
+      if (isRunning) {
+        bucket.runningTrains += 1;
+        summary.runningTrains += 1;
+      }
+      if (isHealthy) {
+        bucket.healthyTrains += 1;
+        summary.healthyTrains += 1;
+      }
+      if (isInMaintenance) {
+        bucket.inMaintenanceTrains += 1;
+        summary.inMaintenanceTrains += 1;
+      }
+      if (hasCritical) {
+        bucket.criticalTrains += 1;
+        summary.criticalTrains += 1;
+      }
+      if (hasWarning) {
+        bucket.warningTrains += 1;
+        summary.warningTrains += 1;
+      }
+      if (isReady) {
+        bucket.readyToScheduleTrains += 1;
+        summary.readyToScheduleTrains += 1;
+      }
+
+      bucket.locomotives.push({
+        nodeId: loco.nodeId,
+        name: loco.name,
+        model: loco.model,
+        currentLocation: loco.currentLocation,
+        nearestDepot: loco.nearestDepot,
+        operationalStatus: loco.operationalStatus,
+        worstSeverity,
+        isRunning,
+        isHealthy,
+        isInMaintenance,
+        isReadyToSchedule: isReady,
+        openTicketCount: nodeOpenTickets.length,
+      });
+    }
+
+    for (const r of requests) {
+      const bucket = getZoneBucket(r.state, r.zoneCode);
+      if (r.status === WORKFLOW_STATUS.SCHEDULED) {
+        bucket.completedTicketsCount += 1;
+        summary.completedTicketsCount += 1;
+      } else {
+        bucket.openTicketsCount += 1;
+        summary.openTicketsCount += 1;
+      }
+    }
+
+    const readyToSchedule = requests.filter((r) => r.status === WORKFLOW_STATUS.SUPERVISOR_ACCEPTED);
+
+    res.json({
+      summary,
+      zoneBreakdown: Array.from(zoneMap.values()),
+      readyToSchedule,
+      generatedAt: new Date().toISOString(),
+    });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+/**
  * Step 1 (Supervisor): Maintenance Supervisor reserves a detected issue in their state.
  */
 router.post(
@@ -452,13 +610,13 @@ router.post(
   requireRole(ROLES.RAILWAY_BOARD),
   async (req, res) => {
     try {
-      const { trainNumber, trainName, originStation, destinationStation, departureTime, priority, remarks } = req.body;
+      const { trainNumber, trainName, originStation, destinationStation, departureTime, priority, remarks, irctcTeam } = req.body;
       const ticket = await MaintenanceRequest.findById(req.params.id);
       if (!ticket) return res.status(404).json({ error: 'Maintenance request not found.' });
 
       if (ticket.status !== WORKFLOW_STATUS.SUPERVISOR_ACCEPTED) {
         return res.status(400).json({
-          error: `Train can only be scheduled after Maintenance Supervisor acceptance (current: ${ticket.status}).`,
+          error: `Train can only be sent for scheduling after Maintenance Supervisor acceptance (current: ${ticket.status}).`,
         });
       }
 
@@ -467,6 +625,8 @@ router.post(
           error: 'Train number, train name, origin, destination, and departure time are required.',
         });
       }
+
+      const resolvedIrctcTeam = irctcTeam || 'IRCTC Central Scheduling Team';
 
       const schedule = await TrainSchedule.create({
         trainNumber,
@@ -479,6 +639,7 @@ router.post(
         priority: priority || 'EXPRESS',
         status: 'SCHEDULED',
         linkedRequestId: ticket._id,
+        irctcTeam: resolvedIrctcTeam,
         scheduledBy: req.user._id,
         remarks: remarks || '',
       });
@@ -491,7 +652,7 @@ router.post(
         actorId: req.user._id,
         actorName: req.user.name,
         actorRole: req.user.role,
-        note: `Scheduled on Train ${trainNumber} (${trainName}): ${originStation} → ${destinationStation}.`,
+        note: `Sent to ${resolvedIrctcTeam} for scheduling on Train ${trainNumber} (${trainName}): ${originStation} → ${destinationStation}.`,
       });
 
       await Locomotive.updateOne(

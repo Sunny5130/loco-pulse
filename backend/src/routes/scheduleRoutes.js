@@ -9,10 +9,10 @@ const router = express.Router();
 
 router.get('/', requireAuth, async (_req, res) => {
   try {
-    const schedules = await TrainSchedule.find()
+    const schedules = await TrainSchedule.find({ linkedRequestId: { $ne: null } })
       .populate('scheduledBy', 'name email')
-      .populate('linkedRequestId', 'ticketCode subsystem faultSummary')
-      .sort({ departureTime: -1 });
+      .populate('linkedRequestId', 'ticketCode subsystem faultSummary repairReport state workshopDepot')
+      .sort({ createdAt: -1 });
     res.json({ schedules });
   } catch (err) {
     res.status(500).json({ error: err.message });

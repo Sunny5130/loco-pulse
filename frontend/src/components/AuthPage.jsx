@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { api } from '../api';
-import { ShieldCheck, Train, UserPlus, LogIn } from 'lucide-react';
+import { Activity, ShieldCheck, Train, UserPlus, LogIn } from 'lucide-react';
 
 export default function AuthPage({ config, bootError, onAuthSuccess }) {
   const [mode, setMode] = useState('login'); // 'login' | 'signup'
@@ -139,27 +139,44 @@ export default function AuthPage({ config, bootError, onAuthSuccess }) {
       <div className="auth-container">
         <div className="auth-left">
           <div>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 14, marginBottom: 18 }}>
-              <img
-                src="/locopulse-logo.jpeg"
-                alt="LocoPulse Logo"
-                style={{ width: 120, borderRadius: 10, border: '1px solid #e2e8f0' }}
-              />
+            <div style={{ display: 'flex', alignItems: 'center', gap: 16, marginBottom: 10 }}>
+              <div className="auth-logo-ring">
+                <img src="/locopulse-logo.jpeg" alt="LocoPulse Logo" />
+              </div>
               <div>
-                <h1 style={{ margin: 0, fontSize: '1.45rem', color: 'var(--navy)' }}>
-                  LocoPulse 
+                <div
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: 6,
+                    fontSize: '0.7rem',
+                    fontWeight: 700,
+                    color: 'var(--green)',
+                    background: 'var(--green-soft)',
+                    border: '1px solid #bbf7d0',
+                    borderRadius: 999,
+                    padding: '2px 9px',
+                    marginBottom: 5,
+                  }}
+                >
+                  <Activity size={12} /> Live Predictive Maintenance
+                </div>
+                <h1 style={{ margin: 0, fontSize: '1.55rem', color: 'var(--navy)', letterSpacing: '-0.02em' }}>
+                  LocoPulse
                 </h1>
-                <p style={{ margin: '4px 0 0', fontSize: '0.84rem', color: 'var(--muted)' }}>
-                  Railway Locomotive Predictive Maintenance & Role-Based Dispatch
+                <p style={{ margin: '3px 0 0', fontSize: '0.83rem', color: 'var(--muted)' }}>
+                  Intelligent Railway Telemetry &amp; 4-Tier Dispatch
                 </p>
               </div>
             </div>
 
-            <div className="alert-banner alert-info" style={{ marginBottom: 16 }}>
+            <div className="pulse-track-bar" />
+
+            <div className="alert-banner alert-info" style={{ marginBottom: 14 }}>
               <strong>Hierarchy Rules Enforced:</strong>
-              <ul style={{ margin: '6px 0 0 18px', padding: 0, fontSize: '0.8rem', lineHeight: 1.5 }}>
+              <ul style={{ margin: '6px 0 0 18px', padding: 0, fontSize: '0.79rem', lineHeight: 1.5 }}>
                 <li>
-                  <strong>Railway Board Management:</strong> Single-man global access & train scheduling
+                  <strong>Railway Board Management:</strong> Single-man global access &amp; train scheduling
                 </li>
                 <li>
                   <strong>Maintenance Supervisor:</strong> Strictly 1 per State/Zone
@@ -173,10 +190,10 @@ export default function AuthPage({ config, bootError, onAuthSuccess }) {
               </ul>
             </div>
 
-            <div style={{ marginTop: 12 }}>
+            <div style={{ marginTop: 10 }}>
               <div
                 style={{
-                  fontSize: '0.78rem',
+                  fontSize: '0.76rem',
                   fontWeight: 700,
                   textTransform: 'uppercase',
                   color: 'var(--muted)',
@@ -211,15 +228,41 @@ export default function AuthPage({ config, bootError, onAuthSuccess }) {
             </div>
           </div>
 
-          <div style={{ fontSize: '0.75rem', color: 'var(--muted)', marginTop: 14 }}>
-            <Train size={13} style={{ verticalAlign: 'middle', marginRight: 5 }} />
-            Node 1: Physical 12V DC Traction Motor (ESP32) + Simulated Subsystems • Nodes 2–5: Simulated
-            <h1>Developed by Sunny Saini</h1>
+          <div
+            style={{
+              fontSize: '0.75rem',
+              color: 'var(--muted)',
+              marginTop: 14,
+              paddingTop: 10,
+              borderTop: '1px solid var(--border)',
+              display: 'flex',
+              justifyContent: 'space-between',
+              alignItems: 'center',
+              flexWrap: 'wrap',
+              gap: 8,
+            }}
+          >
+            <span>
+              <Train size={13} style={{ verticalAlign: 'middle', marginRight: 5 }} />
+              Node 1: ESP32 Bench • Nodes 2–5: Simulated
+            </span>
+            <span style={{ fontWeight: 700, color: 'var(--navy)' }}>Developed by Sunny Saini</span>
           </div>
         </div>
 
         <div className="auth-right">
-          <div style={{ display: 'flex', gap: 8, marginBottom: 20 }}>
+          <div style={{ marginBottom: 16 }}>
+            <h2 style={{ margin: 0, fontSize: '1.25rem', color: 'var(--navy)' }}>
+              {mode === 'login' ? 'Sign In to Command Portal' : 'Create Personnel Account'}
+            </h2>
+            <p style={{ margin: '4px 0 0', fontSize: '0.82rem', color: 'var(--muted)' }}>
+              {mode === 'login'
+                ? 'Access your role-tailored LocoPulse workspace'
+                : 'Register with your assigned state, depot, and specialty'}
+            </p>
+          </div>
+
+          <div style={{ display: 'flex', gap: 8, marginBottom: 18 }}>
             <button
               type="button"
               className={`btn ${mode === 'login' ? 'btn-primary' : 'btn-outline'}`}

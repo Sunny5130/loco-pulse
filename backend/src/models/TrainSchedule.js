@@ -47,6 +47,11 @@ const trainScheduleSchema = new mongoose.Schema(
       ref: 'MaintenanceRequest',
       default: null,
     },
+    irctcTeam: {
+      type: String,
+      trim: true,
+      default: 'IRCTC Central Scheduling Team',
+    },
     scheduledBy: {
       type: mongoose.Schema.Types.ObjectId,
       ref: 'User',

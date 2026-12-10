@@ -5,6 +5,7 @@ import { stopAutoStartedMongod } from './config/db.js';
 import { wsHub } from './services/wsService.js';
 import { startMqttService } from './services/mqttService.js';
 import { startSimulator } from './services/simulatorService.js';
+import { isAwsCloudEnabled, startAwsSyncLoop, stopAwsSyncLoop } from './services/awsCloudService.js';
 
 const PORT = Number(process.env.PORT || 5000);
 const server = http.createServer(app);
@@ -14,7 +15,11 @@ async function bootstrap() {
   try {
     await ensureInitialized();
     startMqttService();
-    startSimulator();
+    if (isAwsCloudEnabled()) {
+      startAwsSyncLoop();
+    } else {
+      startSimulator();
+    }
 
     server.listen(PORT, () => {
       console.log(`[Server] LocoPulse backend running on http://localhost:${PORT}`);
@@ -28,12 +33,15 @@ async function bootstrap() {
 bootstrap();
 
 process.on('SIGINT', () => {
+  stopAwsSyncLoop();
   stopAutoStartedMongod();
   process.exit(0);
 });
 
 process.on('SIGTERM', () => {
+  stopAwsSyncLoop();
   stopAutoStartedMongod();
   process.exit(0);
 });
+
 
