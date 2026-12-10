@@ -116,12 +116,8 @@ async function runSimulationTick() {
 
 export function startSimulator() {
   if (intervalId) return;
-  if (isAwsCloudEnabled()) {
-    console.log('[Simulator] Skipped because USE_AWS_CLOUD=true');
-    return;
-  }
-  if (process.env.SIMULATOR_ENABLED === 'false') {
-    console.log('[Simulator] Disabled via SIMULATOR_ENABLED=false');
+  if (isAwsCloudEnabled() || process.env.SIMULATOR_ENABLED !== 'true') {
+    console.log('[Simulator] Disabled (AWS Cloud / default off)');
     return;
   }
 
@@ -171,7 +167,7 @@ let lastOnDemandTickAt = 0;
  * Runs a single simulated tick on demand when the background interval is not running (e.g. Vercel Serverless).
  */
 export async function triggerOnDemandSimTick() {
-  if (simulatorRunning || isAwsCloudEnabled() || process.env.SIMULATOR_ENABLED === 'false') return;
+  if (simulatorRunning || isAwsCloudEnabled() || process.env.SIMULATOR_ENABLED !== 'true') return;
   const now = Date.now();
   if (now - lastOnDemandTickAt < 2500) return;
   lastOnDemandTickAt = now;

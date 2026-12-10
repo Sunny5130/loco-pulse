@@ -15,7 +15,8 @@ const awsHttpsAgent = new https.Agent({
   maxSockets: 6,
 });
 
-const SYNC_TTL_MS = 9000;
+const SYNC_TTL_MS = 10000;
+const AWS_REQ_TIMEOUT_MS = process.env.VERCEL ? 8000 : 20000;
 const AWS_LOCO_IDS = ['LOCO-001', 'LOCO-002', 'LOCO-003', 'LOCO-004', 'LOCO-005'];
 
 let lastSyncedAt = 0;
@@ -81,7 +82,7 @@ function awsGet(path) {
         method: 'GET',
         agent: awsHttpsAgent,
         family: 4,
-        timeout: 20000,
+        timeout: AWS_REQ_TIMEOUT_MS,
         headers: {
           Authorization: `Bearer ${token}`,
           Accept: 'application/json',
@@ -120,7 +121,7 @@ function awsGet(path) {
     );
 
     req.on('timeout', () => {
-      req.destroy(new Error(`AWS API ${path} timed out after 20s`));
+      req.destroy(new Error(`AWS API ${path} timed out after ${AWS_REQ_TIMEOUT_MS / 1000}s`));
     });
     req.on('error', (err) => {
       reject(err);
@@ -274,16 +275,16 @@ export async function syncFromAwsCloud(force = false) {
 
   syncPromise = (async () => {
     try {
-      const fleetData = await awsGet('/fleet');
-      const alertsData = await awsGet('/alerts?limit=50');
-      const locoDetails = [];
-      for (const awsId of AWS_LOCO_IDS) {
-        const detail = await awsGet(`/locomotives/${awsId}`).catch((err) => {
-          console.warn(`[AWS Loco ${awsId}]`, err.message);
-          return null;
-        });
-        locoDetails.push(detail);
-      }
+      const [fleetData, alertsData, ...locoDetails] = await Promise.all([
+        awsGet('/fleet'),
+        awsGet('/alerts?limit=50'),
+        ...AWS_LOCO_IDS.map((awsId) =>
+          awsGet(`/locomotives/${awsId}`).catch((err) => {
+            console.warn(`[AWS Loco ${awsId}]`, err.message);
+            return null;
+          })
+        ),
+      ]);
 
       lastFleetSummary = {
         totalLocomotives: fleetData.total_locomotives,
