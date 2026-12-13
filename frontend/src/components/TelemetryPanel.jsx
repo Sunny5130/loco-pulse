@@ -368,12 +368,6 @@ export default function TelemetryPanel({
         </div>
       </div>
 
-      {awsCloudStatus?.lastError && (
-        <div className="alert-banner alert-error" style={{ margin: 0 }}>
-          <strong>AWS Cloud Warning:</strong> {awsCloudStatus.lastError} Showing last stored locomotive readings.
-        </div>
-      )}
-
       {/* Collapsible Hardware & Fault Test Panel (only when local simulator mode is active) */}
       {!isEngineer && !isAwsMode && showTools && (
         <div className="card animate-in" style={{ background: '#f8fafc', display: 'flex', flexDirection: 'column', gap: 14 }}>
