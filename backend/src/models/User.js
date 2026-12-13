@@ -59,6 +59,14 @@ const userSchema = new mongoose.Schema(
       trim: true,
       default: '',
     },
+    // Profile photo, stored in Cloudinary as an authenticated asset
+    avatar: {
+      publicId: { type: String, default: '' },
+      resourceType: { type: String, default: '' },
+      format: { type: String, default: '' },
+      mimeType: { type: String, default: '' },
+      updatedAt: { type: Date, default: null },
+    },
   },
   { timestamps: true }
 );
@@ -97,6 +105,9 @@ userSchema.methods.toSafeJSON = function () {
     specialty: this.specialty,
     assistantSupervisorId: this.assistantSupervisorId,
     employeeId: this.employeeId,
+    // A cache-busting stamp so the browser refetches after a new upload
+    hasAvatar: Boolean(this.avatar?.publicId),
+    avatarVersion: this.avatar?.updatedAt ? new Date(this.avatar.updatedAt).getTime() : 0,
     createdAt: this.createdAt,
   };
 };

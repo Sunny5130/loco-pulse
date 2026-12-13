@@ -305,46 +305,27 @@ export function NotificationToastStack({ toasts, onDismiss, onAction }) {
     <div className="toast-stack" role="region" aria-label="Live Workflow Notifications">
       {toasts.map((toast) => (
         <div key={toast.id} className={`toast-card toast-${toast.tone}`}>
-          <div style={{ display: 'flex', alignItems: 'flex-start', gap: 10 }}>
-            <div style={{ marginTop: 2 }}>
+          <button
+            type="button"
+            className="toast-close"
+            onClick={() => onDismiss(toast.id)}
+            aria-label="Close notification"
+          >
+            <X size={15} />
+          </button>
+
+          <div className="toast-body">
+            <span className="toast-icon">
               <ToneIcon tone={toast.tone} status={toast.status} />
-            </div>
-            <div style={{ flex: 1 }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 6 }}>
-                <div style={{ fontWeight: 800, fontSize: '0.84rem', color: 'var(--navy)' }}>
-                  {toast.title}
-                </div>
-                <button
-                  type="button"
-                  onClick={() => onDismiss(toast.id)}
-                  style={{
-                    border: 'none',
-                    background: 'transparent',
-                    color: 'var(--muted)',
-                    padding: 2,
-                    lineHeight: 1,
-                  }}
-                  aria-label="Close notification"
-                >
-                  <X size={14} />
-                </button>
-              </div>
-              <div style={{ fontSize: '0.78rem', color: 'var(--text)', marginTop: 3, lineHeight: 1.4 }}>
-                {toast.message}
-              </div>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 8 }}>
-                <span className="status-badge status-INFO" style={{ fontSize: '0.67rem' }}>
-                  {toast.status.replace(/_/g, ' ')}
-                </span>
-                <button
-                  type="button"
-                  className="btn btn-primary btn-sm"
-                  style={{ padding: '4px 9px', fontSize: '0.73rem' }}
-                  onClick={() => onAction(toast)}
-                >
-                  Open <ArrowRight size={12} />
-                </button>
-              </div>
+            </span>
+
+            <div className="toast-main">
+              <div className="toast-status">{toast.status.replace(/_/g, ' ')}</div>
+              <div className="toast-title">{toast.title}</div>
+              <div className="toast-message">{toast.message}</div>
+              <button type="button" className="toast-action" onClick={() => onAction(toast)}>
+                Open <ArrowRight size={14} />
+              </button>
             </div>
           </div>
           <div className="toast-progress" />

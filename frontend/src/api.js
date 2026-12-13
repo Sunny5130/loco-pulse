@@ -46,6 +46,46 @@ async function request(path, options = {}) {
   return data;
 }
 
+/**
+ * Fetch an attachment with the auth header, save it through the browser, and
+ * report what the server actually sent back (row count, covered window).
+ */
+async function downloadFile(path) {
+  const token = getToken();
+  const res = await fetch(`${API_BASE}${path}`, {
+    headers: token ? { Authorization: `Bearer ${token}` } : {},
+  });
+
+  if (!res.ok) {
+    const data = await res.json().catch(() => ({}));
+    throw new Error(data.error || `Download failed (${res.status})`);
+  }
+
+  const disposition = res.headers.get('content-disposition') || '';
+  const match = /filename="?([^"]+)"?/.exec(disposition);
+  const filename = match ? match[1] : 'locopulse-export';
+
+  const blob = await res.blob();
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 2000);
+
+  return {
+    filename,
+    rows: Number(res.headers.get('x-export-rows') || 0),
+    printedRows: Number(res.headers.get('x-export-printed-rows') || 0),
+    from: res.headers.get('x-export-from'),
+    to: res.headers.get('x-export-to'),
+    truncated: res.headers.get('x-export-truncated') === 'true',
+    bytes: blob.size,
+  };
+}
+
 export const api = {
   getConfig: () => request('/meta/config'),
   getPersonnel: (params = {}) => {
@@ -62,10 +102,22 @@ export const api = {
   login: (body) => request('/auth/login', { method: 'POST', body: JSON.stringify(body) }),
   signup: (body) => request('/auth/signup', { method: 'POST', body: JSON.stringify(body) }),
   me: () => request('/auth/me'),
+  uploadAvatar: (body) => request('/auth/avatar', { method: 'POST', body: JSON.stringify(body) }),
+  removeAvatar: () => request('/auth/avatar', { method: 'DELETE' }),
+  changePassword: (body) =>
+    request('/auth/change-password', { method: 'POST', body: JSON.stringify(body) }),
 
   getLocomotives: () => request('/telemetry/locomotives'),
   getTelemetryHistory: (nodeId, subsystem, limit = 30) =>
     request(`/telemetry/history/${nodeId}?subsystem=${subsystem || ''}&limit=${limit}`),
+  downloadTelemetryExport: ({ nodeId, subsystem, days = 10, format = 'pdf' }) =>
+    downloadFile(
+      `/telemetry/export/${nodeId}?${new URLSearchParams({
+        subsystem: subsystem || 'all',
+        days: String(days),
+        format,
+      }).toString()}`
+    ),
   triggerFault: (body) => request('/telemetry/trigger-fault', { method: 'POST', body: JSON.stringify(body) }),
   ingestTelemetry: (body) => request('/telemetry/ingest', { method: 'POST', body: JSON.stringify(body) }),
   setSimulatorConfig: (body) =>
@@ -89,9 +141,55 @@ export const api = {
   scheduleTrain: (id, body) =>
     request(`/maintenance/${id}/schedule-train`, { method: 'POST', body: JSON.stringify(body) }),
 
+  getChatChannels: () => request('/chat/channels'),
+  getChatThreads: () => request('/chat/threads'),
+  getChatMessages: (requestId, channel) =>
+    request(`/chat/${requestId}/messages?channel=${encodeURIComponent(channel)}`),
+  sendChatMessage: (requestId, body) =>
+    request(`/chat/${requestId}/messages`, { method: 'POST', body: JSON.stringify(body) }),
+  archiveChatThread: (requestId, channel, archived) =>
+    request(`/chat/${requestId}/archive`, {
+      method: 'POST',
+      body: JSON.stringify({ channel, archived }),
+    }),
+  deleteChatThread: (requestId, channel) =>
+    request(`/chat/${requestId}?channel=${encodeURIComponent(channel)}`, { method: 'DELETE' }),
+
   getSchedules: () => request('/schedules'),
   createSchedule: (body) => request('/schedules', { method: 'POST', body: JSON.stringify(body) }),
 };
+
+/**
+ * Attachments sit behind the same Bearer auth as every other route, so they
+ * cannot be loaded straight into <img src>. Fetch the bytes with the token and
+ * hand back an object URL the caller is responsible for revoking.
+ */
+export async function fetchChatAttachmentUrl(attachmentId) {
+  const token = getToken();
+  const res = await fetch(`${API_BASE}/chat/attachments/${attachmentId}`, {
+    headers: token ? { Authorization: `Bearer ${token}` } : {},
+  });
+  if (!res.ok) {
+    const data = await res.json().catch(() => ({}));
+    throw new Error(data.error || `Could not load attachment (${res.status})`);
+  }
+  const blob = await res.blob();
+  return URL.createObjectURL(blob);
+}
+
+/**
+ * Profile photos sit behind Bearer auth like every other stored file, so they
+ * cannot go straight into <img src>. Returns an object URL to revoke later.
+ */
+export async function fetchAvatarUrl(userId, version = 0) {
+  const token = getToken();
+  const res = await fetch(`${API_BASE}/auth/avatar/${userId}?v=${version}`, {
+    headers: token ? { Authorization: `Bearer ${token}` } : {},
+  });
+  if (!res.ok) throw new Error(`No profile photo (${res.status})`);
+  const blob = await res.blob();
+  return URL.createObjectURL(blob);
+}
 
 export function connectWebSocket(onMessage, onStatusChange) {
   const configuredWs = import.meta.env.VITE_WS_URL;

@@ -3,6 +3,7 @@ import {
   ROLES,
   WORKFLOW_STATUS,
   SUBSYSTEM_TO_SPECIALTY,
+  CHAT_CHANNELS,
 } from '../config/constants.js';
 import { MaintenanceRequest } from '../models/MaintenanceRequest.js';
 import { Locomotive } from '../models/Locomotive.js';
@@ -10,6 +11,7 @@ import { User } from '../models/User.js';
 import { TrainSchedule } from '../models/TrainSchedule.js';
 import { requireAuth, requireRole } from '../middleware/auth.js';
 import { wsHub } from '../services/wsService.js';
+import { postSystemMessage } from '../services/chatService.js';
 
 const router = express.Router();
 
@@ -246,6 +248,12 @@ router.post(
         { path: 'assistantSupervisorId', select: 'name email state depot' },
         { path: 'engineerId', select: 'name email depot specialty' },
       ]);
+      // Taking charge of the fault opens the conversation with the Board
+      await postSystemMessage(
+        ticket._id,
+        CHAT_CHANNELS.BOARD_SUPERVISOR,
+        `${req.user.name} took charge of ${ticket.ticketCode} — ${ticket.subsystem} fault (${ticket.severity}) on ${ticket.nodeId} ${ticket.locomotiveName}.`
+      );
       wsHub.broadcast('MAINTENANCE_REQUEST_UPDATED', populated);
       res.json({ request: populated });
     } catch (err) {
@@ -310,6 +318,15 @@ router.post(
         { path: 'assistantSupervisorId', select: 'name email state depot' },
         { path: 'engineerId', select: 'name email depot specialty' },
       ]);
+      // This hand-off is what opens the Supervisor <-> AMS conversation, so the
+      // first thing in it says what was received and from whom.
+      await postSystemMessage(
+        ticket._id,
+        CHAT_CHANNELS.SUPERVISOR_AMS,
+        `Request received — ${ticket.ticketCode}: ${ticket.subsystem} fault (${ticket.severity}) on ${ticket.nodeId} ${ticket.locomotiveName}. ` +
+          `Assigned to ${amsUser.name} at ${ticket.workshopDepot} by ${req.user.name}. ` +
+          'This conversation stays open until the completed repair is accepted back.'
+      );
       wsHub.broadcast('MAINTENANCE_REQUEST_UPDATED', populated);
       res.json({ request: populated });
     } catch (err) {
@@ -373,6 +390,14 @@ router.post(
         { path: 'assistantSupervisorId', select: 'name email state depot' },
         { path: 'engineerId', select: 'name email depot specialty' },
       ]);
+      // Opens the AMS <-> Engineer conversation for the assigned engineer only
+      await postSystemMessage(
+        ticket._id,
+        CHAT_CHANNELS.AMS_ENGINEER,
+        `Work assigned — ${ticket.ticketCode}: ${ticket.subsystem} fault (${ticket.severity}) on ${ticket.nodeId} ${ticket.locomotiveName}. ` +
+          `Assigned to ${engineer.name} by ${req.user.name} at ${ticket.workshopDepot}. ` +
+          'This conversation stays open until the repair is approved.'
+      );
       wsHub.broadcast('MAINTENANCE_REQUEST_UPDATED', populated);
       res.json({ request: populated });
     } catch (err) {
@@ -473,6 +498,11 @@ router.post(
         { path: 'assistantSupervisorId', select: 'name email state depot' },
         { path: 'engineerId', select: 'name email depot specialty' },
       ]);
+      await postSystemMessage(
+        ticket._id,
+        CHAT_CHANNELS.AMS_ENGINEER,
+        `${req.user.name} submitted the completed repair for ${ticket.ticketCode} and sent it to the Depot AMS for approval.`
+      );
       wsHub.broadcast('MAINTENANCE_REQUEST_UPDATED', populated);
       res.json({ request: populated });
     } catch (err) {
@@ -528,6 +558,25 @@ router.post(
         { path: 'assistantSupervisorId', select: 'name email state depot' },
         { path: 'engineerId', select: 'name email depot specialty' },
       ]);
+      if (approved === false) {
+        await postSystemMessage(
+          ticket._id,
+          CHAT_CHANNELS.AMS_ENGINEER,
+          `${req.user.name} returned ${ticket.ticketCode} to the engineer for rework.`
+        );
+      } else {
+        // Approval ends the engineer's job, so their conversation closes here
+        await postSystemMessage(
+          ticket._id,
+          CHAT_CHANNELS.AMS_ENGINEER,
+          `Conversation closed — ${req.user.name} approved the repair on ${ticket.ticketCode}. The thread is kept as a record.`
+        );
+        await postSystemMessage(
+          ticket._id,
+          CHAT_CHANNELS.SUPERVISOR_AMS,
+          `${req.user.name} approved ${ticket.ticketCode} and sent it back to the State Maintenance Supervisor for acceptance.`
+        );
+      }
       wsHub.broadcast('MAINTENANCE_REQUEST_UPDATED', populated);
       res.json({ request: populated });
     } catch (err) {
@@ -593,6 +642,26 @@ router.post(
         { path: 'assistantSupervisorId', select: 'name email state depot' },
         { path: 'engineerId', select: 'name email depot specialty' },
       ]);
+      if (accepted === false) {
+        await postSystemMessage(
+          ticket._id,
+          CHAT_CHANNELS.SUPERVISOR_AMS,
+          `${req.user.name} rejected ${ticket.ticketCode} and returned it to the Depot AMS for re-inspection.`
+        );
+      } else {
+        // The job is back with the Supervisor and accepted — the AMS
+        // conversation has served its purpose and closes.
+        await postSystemMessage(
+          ticket._id,
+          CHAT_CHANNELS.SUPERVISOR_AMS,
+          `Conversation closed — ${req.user.name} accepted the completed repair on ${ticket.ticketCode}. The thread is kept as a record.`
+        );
+        await postSystemMessage(
+          ticket._id,
+          CHAT_CHANNELS.BOARD_SUPERVISOR,
+          `${req.user.name} accepted ${ticket.ticketCode} and forwarded it to the Railway Board for IRCTC scheduling.`
+        );
+      }
       wsHub.broadcast('MAINTENANCE_REQUEST_UPDATED', populated);
       res.json({ request: populated });
     } catch (err) {
@@ -672,6 +741,11 @@ router.post(
         { path: 'trainScheduleId' },
       ]);
 
+      await postSystemMessage(
+        ticket._id,
+        CHAT_CHANNELS.BOARD_SUPERVISOR,
+        `Conversation closed — ${ticket.nodeId} is back in service on Train ${trainNumber} (${trainName}). The thread is kept as a record.`
+      );
       wsHub.broadcast('MAINTENANCE_REQUEST_UPDATED', populated);
       wsHub.broadcast('TRAIN_SCHEDULED', schedule);
       res.status(201).json({ request: populated, schedule });

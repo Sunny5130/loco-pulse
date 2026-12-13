@@ -6,6 +6,7 @@ import {
 } from '../config/constants.js';
 import { Locomotive } from '../models/Locomotive.js';
 import { MaintenanceRequest } from '../models/MaintenanceRequest.js';
+import { TelemetryReading } from '../models/TelemetryReading.js';
 import { getLastPhysicalPacketTime } from './telemetryService.js';
 import { wsHub } from './wsService.js';
 
@@ -240,7 +241,7 @@ async function createMaintenanceTicketsFromAlerts(alerts = []) {
       requiredSpecialty: SUBSYSTEM_TO_SPECIALTY[subsystem],
       severity,
       source: 'AWS_CLOUD',
-      faultSummary: `AWS Cloud Alert: ${faultSummary}`,
+      faultSummary,
       triggerReadings: loco.subsystems?.[subsystem]?.latestValues || {},
       status: WORKFLOW_STATUS.DETECTED,
       history: [
@@ -306,6 +307,7 @@ export async function syncFromAwsCloud(force = false) {
 
         loco.awsDataStatus = detail.data_status || 'UNKNOWN';
         loco.awsLastUpdatedAt = detail.last_updated ? new Date(detail.last_updated) : null;
+        const archiveBatch = [];
 
         for (const sub of detail.subsystems || []) {
           const subKey = String(sub.subsystem || '').toLowerCase();
@@ -342,6 +344,18 @@ export async function syncFromAwsCloud(force = false) {
             lastUpdatedAt: sub.last_updated ? new Date(sub.last_updated) : null,
           };
 
+          if (sub.last_updated && Object.keys(extractedValues).length > 0) {
+            archiveBatch.push({
+              nodeId: loco.nodeId,
+              subsystem: subKey,
+              metrics: extractedValues,
+              severity: mappedStatus,
+              anomalies: [],
+              recordedAt: sub.last_updated,
+              protocol: 'AWS_HTTP',
+            });
+          }
+
           wsHub.broadcast('TELEMETRY_UPDATE', {
             nodeId: loco.nodeId,
             subsystem: subKey,
@@ -358,6 +372,7 @@ export async function syncFromAwsCloud(force = false) {
         }
 
         await loco.save();
+        await archiveReadings(archiveBatch);
       }
 
       await createMaintenanceTicketsFromAlerts(alertsData.alerts || []);
@@ -375,6 +390,61 @@ export async function syncFromAwsCloud(force = false) {
   })();
 
   return syncPromise;
+}
+
+/**
+ * Store AWS readings in MongoDB so engineers can export a real history window
+ * instead of only the handful of windows the AWS API returns per call.
+ * One row per node + subsystem + window — re-archiving the same window updates it.
+ */
+export async function archiveReadings(readings = []) {
+  const usable = readings.filter(
+    (r) => r?.nodeId && r?.subsystem && r?.recordedAt && r.metrics && Object.keys(r.metrics).length > 0
+  );
+  if (usable.length === 0) return 0;
+
+  const ops = usable.map((r) => ({
+    updateOne: {
+      filter: {
+        nodeId: r.nodeId,
+        subsystem: r.subsystem,
+        recordedAt: new Date(r.recordedAt),
+      },
+      update: {
+        $set: {
+          metrics: r.metrics,
+          severity: r.severity === 'UNKNOWN' ? 'NORMAL' : r.severity || 'NORMAL',
+          anomalies: r.anomalies || [],
+          source: 'AWS_CLOUD',
+          protocol: r.protocol === 'ESP32 → AWS IoT' ? 'ESP32_AWS_IOT' : 'AWS_HTTP',
+        },
+      },
+      upsert: true,
+    },
+  }));
+
+  try {
+    const result = await TelemetryReading.bulkWrite(ops, { ordered: false });
+    return (result.upsertedCount || 0) + (result.modifiedCount || 0);
+  } catch (err) {
+    console.warn('[AWS Archive]', err.message);
+    return 0;
+  }
+}
+
+/**
+ * Pull the latest AWS history windows for one subsystem and archive them.
+ * Used by the export endpoint so a download always includes the newest data,
+ * even for a window the background sync missed.
+ */
+export async function backfillAwsHistory(nodeId, subsystem, limit = 60) {
+  try {
+    const readings = await fetchAwsHistory(nodeId, subsystem, limit);
+    return await archiveReadings(readings);
+  } catch (err) {
+    console.warn(`[AWS Backfill ${nodeId}/${subsystem}]`, err.message);
+    return 0;
+  }
 }
 
 export async function fetchAwsHistory(nodeId, subsystem, limit = 20) {

@@ -7,12 +7,26 @@ import SchedulesPanel from './components/SchedulesPanel';
 import BoardCommandCenter from './components/BoardCommandCenter';
 import SupervisorHub from './components/SupervisorHub';
 import DepotAndEngineerHub from './components/DepotAndEngineerHub';
+import DepotWorkQueue from './components/DepotWorkQueue';
+import ProfilePanel from './components/ProfilePanel';
+import Avatar from './components/Avatar';
+import ChatPanel from './components/ChatPanel';
 import {
   buildRoleNotification,
   NotificationBell,
   NotificationToastStack,
 } from './components/NotificationCenter';
-import { Activity, CalendarClock, ClipboardList, LayoutDashboard, LogOut } from 'lucide-react';
+import {
+  Activity,
+  ArrowLeft,
+  CalendarClock,
+  ClipboardList,
+  LayoutDashboard,
+  LogOut,
+  MessagesSquare,
+  UserCog,
+  Wrench,
+} from 'lucide-react';
 
 const OVERVIEW_TAB_LABELS = {
   RAILWAY_BOARD: 'Board Command',
@@ -86,6 +100,11 @@ export default function App() {
   const [schedules, setSchedules] = useState([]);
   const [analytics, setAnalytics] = useState(null);
   const [syncMode, setSyncMode] = useState('polling'); // 'ws' | 'polling'
+
+  // Bumped whenever a ticket message arrives so ChatPanel re-fetches
+  const [chatSignal, setChatSignal] = useState(0);
+  const [chatUnread, setChatUnread] = useState(0);
+  const [chatTarget, setChatTarget] = useState(null);
 
   const [telemetryTarget, setTelemetryTarget] = useState({ nodeId: 'LOCO-01', subsystem: 'traction_motor' });
 
@@ -165,6 +184,16 @@ export default function App() {
       setRequests(nextRequests);
       setSchedules(schedRes.schedules || []);
       if (analyticsRes) setAnalytics(analyticsRes);
+
+      // Unread badge for the Chat tab
+      try {
+        const chatRes = await api.getChatThreads();
+        setChatUnread(
+          (chatRes.threads || []).reduce((sum, t) => sum + (t.unreadCount || 0), 0)
+        );
+      } catch {
+        // Non-fatal: badge just stays at its last value
+      }
     } catch {
       // Handled on next poll or auth reset
     }
@@ -235,6 +264,11 @@ export default function App() {
           loadDashboardData();
         } else if (msg.type === 'TRAIN_SCHEDULED') {
           loadDashboardData();
+        } else if (msg.type === 'TICKET_MESSAGE_CREATED' || msg.type === 'TICKET_MESSAGE_RECEIPT') {
+          // The payload is only a pointer — ChatPanel re-fetches through the
+          // authorised endpoint, which enforces channel access server-side.
+          // A receipt pointer is how a sender's ticks turn grey, then green.
+          setChatSignal((n) => n + 1);
         }
       },
       setSyncMode
@@ -285,7 +319,15 @@ export default function App() {
       prev.map((n) => (n.id === notif.id ? { ...n, read: true } : n))
     );
     setToasts((prev) => prev.filter((t) => t.id !== notif.id));
-    setActiveTab(notif.targetTab || 'workflow');
+    const target = notif.targetTab || 'workflow';
+    // Engineers have no tracking console — send them where they act: their
+    // repair workbench page.
+    const hasTracking =
+      user?.role === 'RAILWAY_BOARD' ||
+      user?.role === 'MAINTENANCE_SUPERVISOR' ||
+      user?.role === 'ASSISTANT_SUPERVISOR';
+    const fallbackTab = user?.role === 'MAINTENANCE_ENGINEER' ? 'repairs' : 'overview';
+    setActiveTab(target === 'workflow' && !hasTracking ? fallbackTab : target);
   }
 
   function handleDismissToast(toast) {
@@ -317,8 +359,30 @@ export default function App() {
   const openRequestsCount = requests.filter((r) => r.status !== 'SCHEDULED').length;
   const readyForIrctcCount = requests.filter((r) => r.status === 'SUPERVISOR_ACCEPTED').length;
   const overviewLabel = OVERVIEW_TAB_LABELS[user.role] || 'Dashboard';
-  const canViewFleetTab = true;
+  // State Maintenance Supervisors work from request tickets, not from the live
+  // zone-wide telemetry console, so the fleet diagnostics tab is hidden for them.
+  const canViewFleetTab = user.role !== 'MAINTENANCE_SUPERVISOR';
   const canViewSchedulingTab = user.role === 'RAILWAY_BOARD';
+  // The tracking & dispatch console follows the request through the hierarchy:
+  // Board and State Supervisor watch it end to end, and the Depot AMS tracks the
+  // requests sent to their depot (assign an engineer, then forward the finished
+  // repair back to the Supervisor). Engineers act from their repair workbench.
+  const canViewTrackingTab =
+    user.role === 'RAILWAY_BOARD' ||
+    user.role === 'MAINTENANCE_SUPERVISOR' ||
+    user.role === 'ASSISTANT_SUPERVISOR';
+  // Engineers get their repair queue as its own page instead of a block inside
+  // the workbench dashboard.
+  const canViewRepairsTab = user.role === 'MAINTENANCE_ENGINEER';
+  const myRepairJobsCount = canViewRepairsTab
+    ? requests.filter((r) => {
+        const assignedId = r.engineerId?._id || r.engineerId?.id || r.engineerId;
+        return (
+          String(assignedId) === String(user.id) &&
+          ['ASSIGNED_TO_ENGINEER', 'IN_REPAIR'].includes(r.status)
+        );
+      }).length
+    : 0;
 
   // Scope locomotives strictly by hierarchy role:
   // - MAINTENANCE_SUPERVISOR: all trains in their assigned state
@@ -367,7 +431,9 @@ export default function App() {
 
   const effectiveTab =
     (!canViewFleetTab && activeTab === 'telemetry') ||
-    (!canViewSchedulingTab && activeTab === 'schedules')
+    (!canViewSchedulingTab && activeTab === 'schedules') ||
+    (!canViewRepairsTab && activeTab === 'repairs') ||
+    (!canViewTrackingTab && activeTab === 'workflow')
       ? 'overview'
       : activeTab;
 
@@ -399,20 +465,42 @@ export default function App() {
               <Activity size={15} />{' '}
               {user.role === 'RAILWAY_BOARD'
                 ? 'All Fleet'
-                : user.role === 'MAINTENANCE_SUPERVISOR'
-                ? 'Zone Fleet'
                 : user.role === 'MAINTENANCE_ENGINEER'
-                ? 'Assigned Telemetry'
+                ? 'Assigned Train Data'
                 : 'Depot Telemetry'}
             </button>
           )}
+          {canViewRepairsTab && (
+            <button
+              type="button"
+              className={`nav-tab ${effectiveTab === 'repairs' ? 'active' : ''}`}
+              onClick={() => setActiveTab('repairs')}
+            >
+              <Wrench size={15} /> My Repair Workbench
+              {myRepairJobsCount > 0 && <span className="badge-count">{myRepairJobsCount}</span>}
+            </button>
+          )}
+          {canViewTrackingTab && (
+            <button
+              type="button"
+              className={`nav-tab ${effectiveTab === 'workflow' ? 'active' : ''}`}
+              onClick={() => setActiveTab('workflow')}
+            >
+              <ClipboardList size={15} /> Request Status
+              {openRequestsCount > 0 && <span className="badge-count">{openRequestsCount}</span>}
+            </button>
+          )}
+
           <button
             type="button"
-            className={`nav-tab ${effectiveTab === 'workflow' ? 'active' : ''}`}
-            onClick={() => setActiveTab('workflow')}
+            className={`nav-tab ${effectiveTab === 'chat' ? 'active' : ''}`}
+            onClick={() => {
+              setChatTarget(null);
+              setActiveTab('chat');
+            }}
           >
-            <ClipboardList size={15} /> Request Status
-            {openRequestsCount > 0 && <span className="badge-count">{openRequestsCount}</span>}
+            <MessagesSquare size={15} /> Messages
+            {chatUnread > 0 && <span className="badge-count">{chatUnread}</span>}
           </button>
           {canViewSchedulingTab && (
             <button
@@ -437,15 +525,35 @@ export default function App() {
             onSelectNotification={handleSelectNotification}
           />
 
-          <div
-            className="user-meta"
-            title={`${user.name} — ${config?.roleLabels?.[user.role] || user.role}${user.state ? ` • ${user.state}` : ''}${user.depot ? ` • ${user.depot}` : ''}`}
+          <button
+            type="button"
+            className={`user-meta user-meta-btn ${effectiveTab === 'profile' ? 'active' : ''}`}
+            onClick={() => setActiveTab('profile')}
+            title={`${user.name} — ${config?.roleLabels?.[user.role] || user.role}${user.state ? ` • ${user.state}` : ''}${user.depot ? ` • ${user.depot}` : ''}\nOpen My Profile`}
           >
-            <div className="user-name">{user.name}</div>
-            <div className="user-role-line">
-              {user.depot ? user.depot : user.state ? `${user.state} (${user.zoneCode})` : 'National Board'}
-            </div>
-          </div>
+            <Avatar
+              userId={user.id}
+              name={user.name}
+              hasAvatar={user.hasAvatar}
+              version={user.avatarVersion}
+              size={34}
+            />
+            <span className="user-meta-text">
+              <span className="user-name">{user.name}</span>
+              <span className="user-role-line">
+                {user.depot ? user.depot : user.state ? `${user.state} (${user.zoneCode})` : 'National Board'}
+              </span>
+            </span>
+          </button>
+
+          <button
+            type="button"
+            className={`nav-tab profile-tab ${effectiveTab === 'profile' ? 'active' : ''}`}
+            onClick={() => setActiveTab('profile')}
+            title="My Profile & Password"
+          >
+            <UserCog size={15} />
+          </button>
           <button type="button" className="btn btn-outline btn-sm" style={{ whiteSpace: 'nowrap' }} onClick={handleLogout}>
             <LogOut size={14} /> Logout
           </button>
@@ -482,8 +590,6 @@ export default function App() {
             locomotives={locomotives}
             requests={requests}
             onRefresh={loadDashboardData}
-            onNavigateTab={setActiveTab}
-            onSelectLocoForTelemetry={handleInspectTelemetry}
           />
         )}
 
@@ -496,8 +602,32 @@ export default function App() {
               requests={requests}
               onNavigateTab={setActiveTab}
               onSelectLocoForTelemetry={handleInspectTelemetry}
+              onRefresh={loadDashboardData}
+              onOpenChat={(requestId) => {
+                setChatTarget(requestId);
+                setActiveTab('chat');
+              }}
             />
           )}
+
+        {effectiveTab === 'repairs' && canViewRepairsTab && (
+          <div className="animate-in" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+            <button type="button" className="guide-back" onClick={() => setActiveTab('overview')}>
+              <ArrowLeft size={17} /> Back to My Workbench
+            </button>
+
+            <DepotWorkQueue
+              user={user}
+              config={config}
+              requests={requests}
+              onRefresh={loadDashboardData}
+              onOpenChat={(requestId) => {
+                setChatTarget(requestId);
+                setActiveTab('chat');
+              }}
+            />
+          </div>
+        )}
 
         {effectiveTab === 'telemetry' && canViewFleetTab && (
           <TelemetryPanel
@@ -514,12 +644,29 @@ export default function App() {
           />
         )}
 
-        {effectiveTab === 'workflow' && (
+        {effectiveTab === 'chat' && (
+          <ChatPanel
+            user={user}
+            config={config}
+            initialRequestId={chatTarget}
+            chatSignal={chatSignal}
+          />
+        )}
+
+        {effectiveTab === 'workflow' && canViewTrackingTab && (
           <WorkflowBoard
             user={user}
             config={config}
             requests={requests}
             onRefresh={loadDashboardData}
+          />
+        )}
+
+        {effectiveTab === 'profile' && (
+          <ProfilePanel
+            user={user}
+            config={config}
+            onUserUpdated={(updated) => setUser((prev) => ({ ...prev, ...updated }))}
           />
         )}
 

@@ -1,12 +1,13 @@
 import { Fragment, useEffect, useMemo, useState } from 'react';
 import { api } from '../api';
+import { cleanFaultSummary } from '../lib/faultText';
 import {
   AlertTriangle,
   Building2,
   CheckCircle2,
   ClipboardCheck,
   Clock,
-  Download,
+  FileText,
   History,
   Mail,
   Send,
@@ -20,8 +21,6 @@ export default function SupervisorHub({
   locomotives,
   requests,
   onRefresh,
-  onNavigateTab,
-  onSelectLocoForTelemetry,
 }) {
   const [amsList, setAmsList] = useState([]);
   const [loadingAms, setLoadingAms] = useState(true);
@@ -147,72 +146,75 @@ export default function SupervisorHub({
     }
   }
 
-  function handleExportZoneCsv() {
-    const headers = [
-      'Ticket Code',
-      'Locomotive',
-      'Workshop Depot',
-      'Subsystem',
-      'Severity',
-      'Status',
-      'Fault Summary',
-      'Depot AMS',
-      'Repair Action',
-      'Updated At',
-    ];
-    const escape = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
-    const rows = filteredZoneHistory.map((r) =>
-      [
-        r.ticketCode,
-        `${r.nodeId} - ${r.locomotiveName}`,
-        r.workshopDepot,
-        config?.parameterRegister?.[r.subsystem]?.label || r.subsystem,
-        r.severity,
-        r.status,
-        r.faultSummary,
-        r.assistantSupervisorId?.name || 'Pending',
-        r.repairReport?.actionTaken || '',
-        new Date(r.updatedAt).toLocaleString(),
-      ]
-        .map(escape)
-        .join(',')
-    );
+  function handleExportZonePdf() {
+    const html = `<!doctype html>
+<html>
+<head>
+<meta charset="utf-8" />
+<title>LocoPulse ${user.state} Zone Maintenance Report</title>
+<style>
+  body { font-family: 'Segoe UI', Arial, sans-serif; color: #0f172a; margin: 28px; }
+  h1 { color: #0e294b; margin: 0 0 4px; font-size: 22px; }
+  .meta { color: #475569; font-size: 12px; margin-bottom: 18px; }
+  table { width: 100%; border-collapse: collapse; margin-bottom: 22px; font-size: 11px; }
+  th, td { border: 1px solid #cbd5e1; padding: 6px 8px; text-align: left; }
+  th { background: #0e294b; color: #fff; }
+  h2 { color: #0e294b; font-size: 15px; margin: 18px 0 8px; border-bottom: 2px solid #c92a2a; padding-bottom: 4px; }
+  @media print { body { margin: 12px; } }
+</style>
+</head>
+<body>
+  <h1>LocoPulse — ${user.state} Zone Maintenance &amp; Depot Audit Report</h1>
+  <div class="meta">Prepared by: ${user.name} | Zone: <strong>${user.state}</strong> | Generated: ${new Date().toLocaleString()}</div>
+  <h2>Maintenance &amp; Depot Audit Log (${filteredZoneHistory.length} records)</h2>
+  <table>
+    <thead>
+      <tr>
+        <th>Ticket</th><th>Train</th><th>Workshop Depot</th><th>Subsystem</th><th>Severity</th><th>Status</th><th>Fault &amp; Repair Summary</th><th>Depot AMS</th><th>Updated</th>
+      </tr>
+    </thead>
+    <tbody>
+      ${filteredZoneHistory
+        .map(
+          (r) =>
+            `<tr>
+              <td>${r.ticketCode}</td>
+              <td>${r.nodeId} — ${r.locomotiveName}</td>
+              <td>${r.workshopDepot}</td>
+              <td>${config?.parameterRegister?.[r.subsystem]?.label || r.subsystem}</td>
+              <td>${r.severity}</td>
+              <td>${String(r.status).replace(/_/g, ' ')}</td>
+              <td>${cleanFaultSummary(r.faultSummary)}${r.repairReport?.actionTaken ? `<br/><i>Action: ${r.repairReport.actionTaken}</i>` : ''}</td>
+              <td>${r.assistantSupervisorId?.name || 'Pending'}</td>
+              <td>${new Date(r.updatedAt).toLocaleString()}</td>
+            </tr>`
+        )
+        .join('')}
+    </tbody>
+  </table>
+</body>
+</html>`;
 
-    const blob = new Blob([[headers.join(','), ...rows].join('\n')], {
-      type: 'text/csv;charset=utf-8;',
-    });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `LocoPulse_${user.state.replace(/\s+/g, '_')}_Zone_History.csv`;
-    a.click();
-    URL.revokeObjectURL(url);
+    const win = window.open('', '_blank', 'width=1050,height=780');
+    if (win) {
+      win.document.open();
+      win.document.write(html);
+      win.document.close();
+      win.focus();
+      setTimeout(() => win.print(), 300);
+    } else {
+      const blob = new Blob([html], { type: 'text/html;charset=utf-8;' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `LocoPulse_${user.state.replace(/\s+/g, '_')}_Zone_History.html`;
+      a.click();
+      URL.revokeObjectURL(url);
+    }
   }
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
-      {/* Hero Banner */}
-      <div className="role-hero role-MAINTENANCE_SUPERVISOR animate-in">
-        <div>
-          <div style={{ fontSize: '0.74rem', textTransform: 'uppercase', letterSpacing: '0.08em', opacity: 0.85 }}>
-            State Maintenance Supervisor • {user.state} ({user.zoneCode})
-          </div>
-          <h2 style={{ margin: '4px 0 4px', fontSize: '1.4rem' }}>{user.name}</h2>
-          <div style={{ fontSize: '0.84rem', opacity: 0.9 }}>
-            Oversee zone locomotives, balance Assistant Supervisor workshop loads, dispatch zone faults, and approve repaired trains for Railway Board scheduling.
-          </div>
-        </div>
-
-        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
-          <button type="button" className="btn btn-outline btn-sm" onClick={() => onNavigateTab('telemetry')}>
-            <Train size={15} /> Zone Fleet ({zoneLocos.length})
-          </button>
-          <button type="button" className="btn btn-outline btn-sm" onClick={() => onNavigateTab('workflow')}>
-            <ClipboardCheck size={15} /> Request Status ({actionableTickets.length})
-          </button>
-        </div>
-      </div>
-
       {/* Zone KPIs */}
       <div className="grid-4">
         <div className="kpi-card animate-in stagger-1">
@@ -264,7 +266,7 @@ export default function SupervisorHub({
               <ClipboardCheck size={19} /> Supervisor Decision Desk ({actionableTickets.length} Actionable)
             </h3>
             <div style={{ fontSize: '0.8rem', color: 'var(--muted)' }}>
-              Reserve new zone faults, dispatch them to the right Depot Assistant Supervisor, or sign off AMS-approved repairs for Railway Board.
+              Reserve faults, dispatch to a depot, or sign off repairs.
             </div>
           </div>
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
@@ -315,7 +317,9 @@ export default function SupervisorHub({
                       <div style={{ fontSize: '0.79rem', color: 'var(--muted)', marginTop: 2 }}>
                         Location: <strong>{ticket.trainLocation}</strong> • Nearest Depot: <strong>{ticket.workshopDepot}</strong>
                       </div>
-                      <div style={{ fontSize: '0.79rem', marginTop: 4 }}>{ticket.faultSummary}</div>
+                      <div style={{ fontSize: '0.79rem', marginTop: 4 }}>
+                        {cleanFaultSummary(ticket.faultSummary)}
+                      </div>
                     </div>
                   </div>
 
@@ -421,16 +425,13 @@ export default function SupervisorHub({
         )}
       </div>
 
-      {/* Assistant Maintenance Supervisors & Depot Workshop Load */}
+      {/* Assistant Maintenance Supervisors record */}
       <div className="card animate-in">
         <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: 10, marginBottom: 14 }}>
           <div>
             <h3 style={{ margin: 0, color: 'var(--navy)', display: 'flex', alignItems: 'center', gap: 8 }}>
-              <Building2 size={19} /> Assistant Maintenance Supervisors &amp; Depot Workshop Load ({amsList.length})
+              <Building2 size={19} /> Assistant Maintenance Supervisors record
             </h3>
-            <div style={{ fontSize: '0.8rem', color: 'var(--muted)' }}>
-              View each Assistant Supervisor&apos;s contact details and how many trains are currently at their workshop depot before assigning requests.
-            </div>
           </div>
         </div>
 
@@ -557,11 +558,8 @@ export default function SupervisorHub({
         <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: 10, marginBottom: 14 }}>
           <div>
             <h3 style={{ margin: 0, color: 'var(--navy)', display: 'flex', alignItems: 'center', gap: 8 }}>
-              <History size={19} /> {user.state} Zone Maintenance &amp; Depot Audit Log ({filteredZoneHistory.length})
+              <History size={19} /> {user.state} Zone Maintenance Records
             </h3>
-            <div style={{ fontSize: '0.8rem', color: 'var(--muted)' }}>
-              Track every fault ticket, depot workshop turnaround, and AMS sign-off across {user.state}.
-            </div>
           </div>
 
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
@@ -588,8 +586,8 @@ export default function SupervisorHub({
               <option value="CLOSED">Scheduled / Closed</option>
             </select>
 
-            <button type="button" className="btn btn-outline btn-sm" onClick={handleExportZoneCsv}>
-              <Download size={14} /> Export Zone CSV
+            <button type="button" className="btn btn-outline btn-sm" onClick={handleExportZonePdf}>
+              <FileText size={14} /> Export Zone PDF
             </button>
           </div>
         </div>
@@ -632,7 +630,7 @@ export default function SupervisorHub({
                       <td><span className={`status-badge status-${r.severity}`}>{r.severity}</span></td>
                       <td><span className={`status-badge status-${r.status}`}>{r.status.replace(/_/g, ' ')}</span></td>
                       <td style={{ maxWidth: 230, fontSize: '0.77rem' }}>
-                        <div>{r.faultSummary}</div>
+                        <div>{cleanFaultSummary(r.faultSummary)}</div>
                         {r.repairReport?.actionTaken && (
                           <div style={{ color: 'var(--green)', marginTop: 2 }}>
                             <strong>Fix:</strong> {r.repairReport.actionTaken}
@@ -698,16 +696,6 @@ export default function SupervisorHub({
                 <div style={{ fontSize: '0.78rem', color: 'var(--muted)', marginTop: 2 }}>
                   Location: {loco.currentLocation} • Depot: {loco.nearestDepot}
                 </div>
-                {onSelectLocoForTelemetry && (
-                  <button
-                    type="button"
-                    className="btn btn-outline btn-sm"
-                    style={{ marginTop: 10 }}
-                    onClick={() => onSelectLocoForTelemetry(loco.nodeId)}
-                  >
-                    View State Fleet Telemetry →
-                  </button>
-                )}
               </div>
             );
           })}

@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { api } from '../api';
+import { cleanFaultSummary } from '../lib/faultText';
 import {
   AlertTriangle,
   ArrowRight,
@@ -27,13 +28,57 @@ const TRACKING_STAGES = [
   { key: 'SCHEDULED', short: 'Sent to IRCTC', label: 'Sent for Scheduling' },
 ];
 
+// The Depot AMS only owns the middle of the request's life, so their rail starts
+// when the Supervisor hands the request over and ends when it is sent back and
+// closed. `covers` lets one stage stand for more than one ticket status.
+const AMS_TRACKING_STAGES = [
+  {
+    key: 'ASSIGNED_TO_AMS',
+    short: 'Request Received',
+    label: 'Received from Supervisor',
+    covers: ['ASSIGNED_TO_AMS'],
+  },
+  {
+    key: 'ASSIGNED_TO_ENGINEER',
+    short: 'Engineer Assigned',
+    label: 'Assigned to Maintenance Engineer',
+    covers: ['ASSIGNED_TO_ENGINEER'],
+  },
+  {
+    key: 'REPAIR_COMPLETED',
+    short: 'Repair Done',
+    label: 'Repair Completed by Engineer',
+    covers: ['IN_REPAIR', 'REPAIR_COMPLETED'],
+  },
+  {
+    key: 'AMS_APPROVED',
+    short: 'Sent to Supervisor',
+    label: 'Forwarded to Maintenance Supervisor',
+    covers: ['AMS_APPROVED'],
+  },
+  {
+    key: 'SUPERVISOR_ACCEPTED',
+    short: 'Request Closed',
+    label: 'Request Closed by Supervisor',
+    covers: ['SUPERVISOR_ACCEPTED', 'SCHEDULED'],
+  },
+];
+
+function stageCovers(stage) {
+  return stage.covers || [stage.key];
+}
+
 function formatShortTime(ts) {
   if (!ts) return '';
   const d = new Date(ts);
   return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 }
 
-function getCustodyHint(ticket) {
+function getCustodyHint(ticket, isAmsView = false) {
+  // For the Depot AMS the request is over once the Supervisor takes it back.
+  if (isAmsView && ['SUPERVISOR_ACCEPTED', 'SCHEDULED'].includes(ticket.status)) {
+    return `Request finished — approved by your depot and closed by the ${ticket.state} Maintenance Supervisor.`;
+  }
   switch (ticket.status) {
     case 'DETECTED':
       return `Waiting on ${ticket.state} Maintenance Supervisor to reserve and dispatch to a depot.`;
@@ -60,6 +105,8 @@ function getCustodyHint(ticket) {
 
 export default function WorkflowBoard({ user, config, requests, onRefresh }) {
   const [viewFilter, setViewFilter] = useState('ACTIONABLE'); // 'ACTIONABLE' | 'ALL' | 'COMPLETED'
+  // Splits the tracked list itself into work still running vs work finished
+  const [listFilter, setListFilter] = useState('ACTIVE'); // 'ACTIVE' | 'CLOSED'
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedTicketId, setSelectedTicketId] = useState(null);
 
@@ -86,6 +133,11 @@ export default function WorkflowBoard({ user, config, requests, onRefresh }) {
         .catch(() => {});
     }
   }, [user, requests]);
+
+  // The Depot AMS tracks a shorter slice of the request: it reaches them from
+  // the Supervisor and is finished once the Supervisor takes it back.
+  const isAmsView = user.role === 'ASSISTANT_SUPERVISOR';
+  const closedStatuses = isAmsView ? ['SUPERVISOR_ACCEPTED', 'SCHEDULED'] : ['SCHEDULED'];
 
   function isActionableForMe(t) {
     if (user.role === 'MAINTENANCE_SUPERVISOR') {
@@ -122,7 +174,7 @@ export default function WorkflowBoard({ user, config, requests, onRefresh }) {
     const q = searchQuery.trim().toLowerCase();
     return requests.filter((t) => {
       if (viewFilter === 'ACTIONABLE' && !isActionableForMe(t)) return false;
-      if (viewFilter === 'COMPLETED' && t.status !== 'SCHEDULED') return false;
+      if (viewFilter === 'COMPLETED' && !closedStatuses.includes(t.status)) return false;
       if (q) {
         const hay = `${t.ticketCode} ${t.nodeId} ${t.locomotiveName} ${t.workshopDepot} ${t.subsystem} ${t.state}`.toLowerCase();
         if (!hay.includes(q)) return false;
@@ -131,6 +183,18 @@ export default function WorkflowBoard({ user, config, requests, onRefresh }) {
     });
   }, [requests, viewFilter, searchQuery, user]);
 
+  // Work still moving through the workflow, and work that has finished its
+  // journey for this role — the two halves of the tracked list.
+  const activeRequests = useMemo(
+    () => filteredRequests.filter((t) => !closedStatuses.includes(t.status)),
+    [filteredRequests, isAmsView]
+  );
+  const closedRequests = useMemo(
+    () => filteredRequests.filter((t) => closedStatuses.includes(t.status)),
+    [filteredRequests, isAmsView]
+  );
+  const listRequests = listFilter === 'CLOSED' ? closedRequests : activeRequests;
+
   // Keep a valid ticket selected; if actionable queue is empty on initial load, auto-fallback to ALL
   useEffect(() => {
     if (viewFilter === 'ACTIONABLE' && actionableCount === 0 && requests.length > 0 && !selectedTicketId) {
@@ -138,18 +202,27 @@ export default function WorkflowBoard({ user, config, requests, onRefresh }) {
     }
   }, [actionableCount, requests.length, viewFilter, selectedTicketId]);
 
+  // Never strand the user on an empty half when the other one has tickets
   useEffect(() => {
-    if (filteredRequests.length === 0) {
+    if (listFilter === 'ACTIVE' && activeRequests.length === 0 && closedRequests.length > 0) {
+      setListFilter('CLOSED');
+    } else if (listFilter === 'CLOSED' && closedRequests.length === 0 && activeRequests.length > 0) {
+      setListFilter('ACTIVE');
+    }
+  }, [listFilter, activeRequests.length, closedRequests.length]);
+
+  useEffect(() => {
+    if (listRequests.length === 0) {
       setSelectedTicketId(null);
       return;
     }
-    if (!filteredRequests.some((t) => t._id === selectedTicketId)) {
-      setSelectedTicketId(filteredRequests[0]._id);
+    if (!listRequests.some((t) => t._id === selectedTicketId)) {
+      setSelectedTicketId(listRequests[0]._id);
     }
-  }, [filteredRequests, selectedTicketId]);
+  }, [listRequests, selectedTicketId]);
 
   const activeTicket =
-    filteredRequests.find((t) => t._id === selectedTicketId) || filteredRequests[0] || null;
+    listRequests.find((t) => t._id === selectedTicketId) || listRequests[0] || null;
 
   async function runAction(ticketId, fn) {
     setBusyId(ticketId);
@@ -166,10 +239,17 @@ export default function WorkflowBoard({ user, config, requests, onRefresh }) {
 
   const register = config?.parameterRegister || {};
 
-  // Build detail values for activeTicket
+  // Build detail values for activeTicket. The custody strip always reasons on
+  // the full 9-stage lifecycle; only the rail is shortened for the Depot AMS.
   const currentStepIdx = activeTicket
     ? TRACKING_STAGES.findIndex((s) => s.key === activeTicket.status)
     : -1;
+
+  const railStages = isAmsView ? AMS_TRACKING_STAGES : TRACKING_STAGES;
+  const railStepIdx = activeTicket
+    ? railStages.findIndex((s) => stageCovers(s).includes(activeTicket.status))
+    : -1;
+  const isTicketClosed = activeTicket ? closedStatuses.includes(activeTicket.status) : false;
 
   const stageTimeMap = useMemo(() => {
     const map = new Map();
@@ -265,7 +345,8 @@ export default function WorkflowBoard({ user, config, requests, onRefresh }) {
             className={`btn btn-sm ${viewFilter === 'COMPLETED' ? 'btn-primary' : 'btn-outline'}`}
             onClick={() => setViewFilter('COMPLETED')}
           >
-            Scheduled ({requests.filter((r) => r.status === 'SCHEDULED').length})
+            {isAmsView ? 'Finished' : 'Scheduled'} (
+            {requests.filter((r) => closedStatuses.includes(r.status)).length})
           </button>
         </div>
       </div>
@@ -285,25 +366,43 @@ export default function WorkflowBoard({ user, config, requests, onRefresh }) {
         <div className="tracker-split animate-in">
           {/* Left Panel: Tracked Requests Queue */}
           <div className="tracker-list">
-            <div
-              style={{
-                padding: '10px 14px',
-                borderBottom: '1px solid var(--border)',
-                background: '#f8fafc',
-                fontSize: '0.75rem',
-                fontWeight: 700,
-                color: 'var(--muted)',
-                textTransform: 'uppercase',
-                letterSpacing: '0.04em',
-              }}
-            >
-              Tracked Locomotives ({filteredRequests.length})
+            <div className="tracker-list-head">
+              <div className="tracker-list-title">
+                Tracked Locomotives ({listRequests.length})
+              </div>
+              <div className="tracker-seg" role="tablist">
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={listFilter === 'ACTIVE'}
+                  className={`tracker-seg-btn ${listFilter === 'ACTIVE' ? 'active' : ''}`}
+                  onClick={() => setListFilter('ACTIVE')}
+                >
+                  Active ({activeRequests.length})
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={listFilter === 'CLOSED'}
+                  className={`tracker-seg-btn ${listFilter === 'CLOSED' ? 'active' : ''}`}
+                  onClick={() => setListFilter('CLOSED')}
+                >
+                  Closed ({closedRequests.length})
+                </button>
+              </div>
             </div>
             <div className="tracker-list-scroll">
-              {filteredRequests.map((ticket) => {
+              {listRequests.length === 0 && (
+                <div className="tracker-list-empty">
+                  {listFilter === 'CLOSED'
+                    ? 'Nothing finished in this view yet.'
+                    : 'No locomotives are currently in progress.'}
+                </div>
+              )}
+              {listRequests.map((ticket) => {
                 const isSelected = activeTicket?._id === ticket._id;
-                const stepIdx = TRACKING_STAGES.findIndex((s) => s.key === ticket.status);
-                const pct = Math.max(10, Math.round(((stepIdx + 1) / TRACKING_STAGES.length) * 100));
+                const stepIdx = railStages.findIndex((s) => stageCovers(s).includes(ticket.status));
+                const pct = Math.max(10, Math.round(((stepIdx + 1) / railStages.length) * 100));
                 const needsMe = isActionableForMe(ticket);
 
                 return (
@@ -324,7 +423,7 @@ export default function WorkflowBoard({ user, config, requests, onRefresh }) {
                           </span>
                         )}
                         <span className={`status-badge status-${ticket.status}`} style={{ fontSize: '0.64rem', padding: '1px 7px' }}>
-                          {TRACKING_STAGES[stepIdx]?.short || ticket.status}
+                          {railStages[stepIdx]?.short || ticket.status.replace(/_/g, ' ')}
                         </span>
                       </div>
                     </div>
@@ -344,7 +443,7 @@ export default function WorkflowBoard({ user, config, requests, onRefresh }) {
                           style={{
                             width: `${pct}%`,
                             background:
-                              ticket.status === 'SCHEDULED'
+                              closedStatuses.includes(ticket.status)
                                 ? '#16a34a'
                                 : ticket.severity === 'CRITICAL'
                                 ? 'var(--red)'
@@ -353,7 +452,7 @@ export default function WorkflowBoard({ user, config, requests, onRefresh }) {
                         />
                       </div>
                       <span className="mono" style={{ fontSize: '0.68rem', color: 'var(--muted)' }}>
-                        {stepIdx + 1}/9
+                        {stepIdx + 1}/{railStages.length}
                       </span>
                     </div>
                   </button>
@@ -395,19 +494,22 @@ export default function WorkflowBoard({ user, config, requests, onRefresh }) {
                 </div>
 
                 <div style={{ textAlign: 'right', fontSize: '0.76rem', color: 'var(--muted)' }}>
-                  <div>Source: <strong>{activeTicket.source === 'PHYSICAL_ESP32' ? 'Physical ESP32' : 'Simulated Node'}</strong></div>
                   <div>Opened: {new Date(activeTicket.createdAt).toLocaleString()}</div>
                   <div>Last Update: {new Date(activeTicket.updatedAt).toLocaleString()}</div>
                 </div>
               </div>
 
-              {/* Connected 9-Stage Horizontal Tracking Rail */}
+              {/* Connected Horizontal Tracking Rail (shortened for the Depot AMS) */}
               <div className="tracker-rail-wrap">
                 <div className="tracker-rail">
-                  {TRACKING_STAGES.map((stage, idx) => {
-                    const isDone = idx < currentStepIdx || (idx === currentStepIdx && activeTicket.status === 'SCHEDULED');
-                    const isCurrent = idx === currentStepIdx && activeTicket.status !== 'SCHEDULED';
-                    const ts = stageTimeMap.get(stage.key);
+                  {railStages.map((stage, idx) => {
+                    const isDone = idx < railStepIdx || (idx === railStepIdx && isTicketClosed);
+                    const isCurrent = idx === railStepIdx && !isTicketClosed;
+                    const ts =
+                      stageTimeMap.get(stage.key) ||
+                      stageCovers(stage)
+                        .map((k) => stageTimeMap.get(k))
+                        .find(Boolean);
 
                     return (
                       <div
@@ -511,7 +613,7 @@ export default function WorkflowBoard({ user, config, requests, onRefresh }) {
                     Detected Fault &amp; Trigger Snapshot
                   </div>
                   <div style={{ fontSize: '0.84rem', color: 'var(--text)', background: '#f8fafc', padding: '10px 12px', borderRadius: 8, border: '1px solid #e2e8f0' }}>
-                    {activeTicket.faultSummary}
+                    {cleanFaultSummary(activeTicket.faultSummary)}
                   </div>
 
                   {activeTicket.triggerReadings && Object.keys(activeTicket.triggerReadings).length > 0 && (
@@ -549,7 +651,10 @@ export default function WorkflowBoard({ user, config, requests, onRefresh }) {
                 <div style={{ padding: 14, borderRadius: 10, border: '1px solid var(--border)', background: isActionableForMe(activeTicket) ? '#f8fbff' : '#f8fafc' }}>
                   {!isActionableForMe(activeTicket) && (
                     <div style={{ fontSize: '0.83rem', color: 'var(--navy)', fontWeight: 600 }}>
-                      Current Status: <span style={{ fontWeight: 500, color: 'var(--muted)' }}>{getCustodyHint(activeTicket)}</span>
+                      Current Status:{' '}
+                      <span style={{ fontWeight: 500, color: 'var(--muted)' }}>
+                        {getCustodyHint(activeTicket, isAmsView)}
+                      </span>
                     </div>
                   )}
 

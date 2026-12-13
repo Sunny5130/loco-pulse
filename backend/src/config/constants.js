@@ -12,6 +12,124 @@ export const ROLE_LABELS = {
   MAINTENANCE_ENGINEER: 'Maintenance Engineer',
 };
 
+/**
+ * Ticket chat follows a strict chain of command: a user may only talk to the
+ * hierarchy level directly above or below them. Each ticket therefore carries
+ * three independent channels.
+ */
+export const CHAT_CHANNELS = {
+  BOARD_SUPERVISOR: 'BOARD_SUPERVISOR',
+  SUPERVISOR_AMS: 'SUPERVISOR_AMS',
+  AMS_ENGINEER: 'AMS_ENGINEER',
+};
+
+export const CHAT_CHANNEL_LABELS = {
+  BOARD_SUPERVISOR: 'Railway Board ↔ State Supervisor',
+  SUPERVISOR_AMS: 'State Supervisor ↔ Depot AMS',
+  AMS_ENGINEER: 'Depot AMS ↔ Specialty Engineer',
+};
+
+/**
+ * Channel names written from the viewer's own point of view, so a tab reads
+ * "Request From Railway Board" instead of an abstract "A ↔ B" pair.
+ * Shape: VIEWER_ROLE -> CHANNEL -> { label, direction, counterpart }
+ */
+export const CHAT_CHANNEL_VIEW = {
+  RAILWAY_BOARD: {
+    BOARD_SUPERVISOR: { label: 'State Supervisor', direction: 'DOWNWARD', counterpart: 'State Maintenance Supervisor' },
+    SUPERVISOR_AMS: { label: 'Supervisor & Depot AMS', direction: 'OVERSIGHT', counterpart: 'Supervisor and Depot AMS' },
+    AMS_ENGINEER: { label: 'Depot AMS & Engineer', direction: 'OVERSIGHT', counterpart: 'Depot AMS and Engineer' },
+  },
+  MAINTENANCE_SUPERVISOR: {
+    BOARD_SUPERVISOR: { label: 'Railway Board', direction: 'UPWARD', counterpart: 'Railway Board' },
+    SUPERVISOR_AMS: { label: 'Depot AMS', direction: 'DOWNWARD', counterpart: 'Depot Assistant Supervisor' },
+    // Read-only zone oversight: the Supervisor may follow what their depot AMS
+    // and the engineer are saying, but still cannot post across two levels.
+    AMS_ENGINEER: { label: 'AMS & Engineer', direction: 'OVERSIGHT', counterpart: 'Depot AMS and Engineer' },
+  },
+  ASSISTANT_SUPERVISOR: {
+    SUPERVISOR_AMS: { label: 'State Supervisor', direction: 'UPWARD', counterpart: 'State Maintenance Supervisor' },
+    AMS_ENGINEER: { label: 'Specialty Engineer', direction: 'DOWNWARD', counterpart: 'Maintenance Engineer' },
+  },
+  MAINTENANCE_ENGINEER: {
+    AMS_ENGINEER: { label: 'Depot AMS', direction: 'UPWARD', counterpart: 'Depot Assistant Supervisor' },
+  },
+};
+
+/**
+ * The workflow in order. Comparing positions is how the chat works out whether
+ * a conversation has started yet, since a rejection moves a ticket backwards.
+ */
+export const WORKFLOW_SEQUENCE = [
+  'DETECTED',
+  'RESERVED_BY_SUPERVISOR',
+  'ASSIGNED_TO_AMS',
+  'ASSIGNED_TO_ENGINEER',
+  'IN_REPAIR',
+  'REPAIR_COMPLETED',
+  'AMS_APPROVED',
+  'SUPERVISOR_ACCEPTED',
+  'SCHEDULED',
+];
+
+/**
+ * A ticket conversation is not a standing room: it opens the moment work is
+ * handed to the level below, and closes when that work has come back up and
+ * been accepted. Until then nobody below is in the conversation at all.
+ *
+ *   opensAt   — first status at which the two sides may talk
+ *   closesAt  — status at which the job is back with the sender and the thread
+ *               becomes a read-only record
+ *
+ * `participant` is the ticket field holding the person the work went to; a
+ * rejection sends the status backwards but the assignment stands, so the
+ * thread reopens rather than disappearing.
+ */
+export const CHAT_CHANNEL_LIFECYCLE = {
+  BOARD_SUPERVISOR: {
+    opensAt: 'RESERVED_BY_SUPERVISOR',
+    closesAt: 'SCHEDULED',
+    participant: 'supervisorId',
+  },
+  SUPERVISOR_AMS: {
+    opensAt: 'ASSIGNED_TO_AMS',
+    closesAt: 'SUPERVISOR_ACCEPTED',
+    participant: 'assistantSupervisorId',
+  },
+  AMS_ENGINEER: {
+    opensAt: 'ASSIGNED_TO_ENGINEER',
+    closesAt: 'AMS_APPROVED',
+    participant: 'engineerId',
+  },
+};
+
+/**
+ * Once a ticket reaches one of these states every repair conversation on it is
+ * signed off and kept read-only as a record.
+ */
+export const CHAT_CLOSED_TICKET_STATUSES = [
+  'SUPERVISOR_ACCEPTED',
+  'SCHEDULED',
+];
+
+/** Roles allowed to READ and POST in each channel. */
+export const CHAT_CHANNEL_MEMBERS = {
+  BOARD_SUPERVISOR: [ROLES.RAILWAY_BOARD, ROLES.MAINTENANCE_SUPERVISOR],
+  SUPERVISOR_AMS: [ROLES.MAINTENANCE_SUPERVISOR, ROLES.ASSISTANT_SUPERVISOR],
+  AMS_ENGINEER: [ROLES.ASSISTANT_SUPERVISOR, ROLES.MAINTENANCE_ENGINEER],
+};
+
+export const CHAT_MAX_FILE_BYTES = 5 * 1024 * 1024; // 5 MB per attachment
+export const CHAT_MAX_FILES_PER_MESSAGE = 3;
+export const CHAT_ALLOWED_MIME_TYPES = [
+  'application/pdf',
+  'image/png',
+  'image/jpeg',
+  'image/jpg',
+  'image/webp',
+  'image/gif',
+];
+
 export const ENGINEER_SPECIALTIES = {
   TRACTION_MOTOR: 'TRACTION_MOTOR',
   TRANSFORMER: 'TRANSFORMER',

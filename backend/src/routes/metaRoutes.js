@@ -7,6 +7,8 @@ import {
   STATES_AND_DEPOTS,
   PARAMETER_REGISTER,
   WORKFLOW_STATUS,
+  CHAT_CHANNELS,
+  CHAT_CHANNEL_LABELS,
 } from '../config/constants.js';
 import { User } from '../models/User.js';
 import { MaintenanceRequest } from '../models/MaintenanceRequest.js';
@@ -24,6 +26,8 @@ router.get('/config', (_req, res) => {
     statesAndDepots: STATES_AND_DEPOTS,
     parameterRegister: PARAMETER_REGISTER,
     workflowStatus: WORKFLOW_STATUS,
+    chatChannels: CHAT_CHANNELS,
+    chatChannelLabels: CHAT_CHANNEL_LABELS,
   });
 });
 

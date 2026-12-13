@@ -75,7 +75,7 @@ export default function SchedulesPanel({ user, config, requests = [], schedules 
               Maintenance Completed — Send for Scheduling (IRCTC Team) ({maintenanceCompletedQueue.length})
             </h3>
             <div style={{ fontSize: '0.8rem', color: 'var(--muted)', marginTop: 2 }}>
-              Only locomotives whose maintenance is completed and cleared by the Maintenance Supervisor appear here for Railway Board forwarding to IRCTC.
+              Only supervisor-cleared locomotives appear here.
             </div>
           </div>
           <span className="status-badge status-SUPERVISOR_ACCEPTED">

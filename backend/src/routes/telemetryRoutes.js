@@ -14,12 +14,23 @@ import {
 } from '../services/simulatorService.js';
 import { getMqttStatus } from '../services/mqttService.js';
 import {
+  backfillAwsHistory,
   fetchAwsAlerts,
   fetchAwsHistory,
   getAwsCloudStatus,
   isAwsCloudEnabled,
   syncFromAwsCloud,
 } from '../services/awsCloudService.js';
+import {
+  MAX_EXPORT_DAYS,
+  MAX_PDF_ROWS,
+  buildCsv,
+  buildJson,
+  buildPdf,
+  exportFilename,
+  queryTelemetryWindow,
+} from '../services/telemetryExportService.js';
+import { PARAMETER_REGISTER } from '../config/constants.js';
 
 const router = express.Router();
 
@@ -124,6 +135,63 @@ router.get('/history/:nodeId', requireAuth, async (req, res) => {
     res.json({ readings: readings.reverse(), source: 'MONGODB' });
   } catch (err) {
     res.status(err.status || 502).json({ error: err.message });
+  }
+});
+
+/**
+ * Download stored sensor readings for a locomotive over the last N days
+ * (max 10) as CSV or JSON. Used by the maintenance engineer's export panel.
+ */
+router.get('/export/:nodeId', requireAuth, async (req, res) => {
+  try {
+    const { nodeId } = req.params;
+    const { subsystem, days = MAX_EXPORT_DAYS, format = 'pdf' } = req.query;
+
+    const subKey = !subsystem || subsystem === 'all' ? null : String(subsystem);
+    if (subKey && !PARAMETER_REGISTER[subKey]) {
+      return res.status(400).json({ error: `Unknown subsystem: ${subKey}` });
+    }
+
+    // Pull the newest AWS windows into the archive first, so a download always
+    // includes readings the background sync may not have stored yet.
+    if (isAwsCloudEnabled()) {
+      const targets = subKey ? [subKey] : Object.keys(PARAMETER_REGISTER);
+      await Promise.all(targets.map((key) => backfillAwsHistory(nodeId, key, 60)));
+    }
+
+    const { readings, meta } = await queryTelemetryWindow({ nodeId, subsystem: subKey, days });
+
+    res.setHeader('X-Export-Rows', String(meta.rowCount));
+    res.setHeader('X-Export-From', meta.oldestReadingAt || meta.from);
+    res.setHeader('X-Export-To', meta.newestReadingAt || meta.to);
+    const chosenFormat = String(format).toLowerCase();
+    const pdfRows = chosenFormat === 'pdf' ? Math.min(meta.rowCount, MAX_PDF_ROWS) : meta.rowCount;
+
+    res.setHeader('X-Export-Truncated', String(meta.truncated || pdfRows < meta.rowCount));
+    res.setHeader('X-Export-Printed-Rows', String(pdfRows));
+    res.setHeader(
+      'Access-Control-Expose-Headers',
+      'X-Export-Rows, X-Export-Printed-Rows, X-Export-From, X-Export-To, X-Export-Truncated, Content-Disposition'
+    );
+
+    if (chosenFormat === 'pdf') {
+      const pdf = await buildPdf(readings, meta, { generatedFor: req.user?.name });
+      res.setHeader('Content-Disposition', `attachment; filename="${exportFilename(meta, 'pdf')}"`);
+      res.setHeader('Content-Type', 'application/pdf');
+      return res.send(pdf);
+    }
+
+    if (chosenFormat === 'json') {
+      res.setHeader('Content-Disposition', `attachment; filename="${exportFilename(meta, 'json')}"`);
+      res.setHeader('Content-Type', 'application/json; charset=utf-8');
+      return res.send(JSON.stringify(buildJson(readings, meta), null, 2));
+    }
+
+    res.setHeader('Content-Disposition', `attachment; filename="${exportFilename(meta, 'csv')}"`);
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    return res.send(buildCsv(readings, meta));
+  } catch (err) {
+    return res.status(err.status || 500).json({ error: err.message });
   }
 });
 

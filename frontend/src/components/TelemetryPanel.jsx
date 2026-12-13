@@ -1,5 +1,8 @@
 import { useEffect, useMemo, useState } from 'react';
 import { api, API_BASE } from '../api';
+import AreaSparkline from './AreaSparkline';
+import TelemetryTrendChart from './TelemetryTrendChart';
+import { getParamStatus } from '../lib/telemetry';
 import {
   Activity,
   AlertTriangle,
@@ -7,6 +10,9 @@ import {
   ChevronDown,
   ChevronUp,
   Cpu,
+  Download,
+  FileText,
+  LineChart,
   MapPin,
   Radio,
   Send,
@@ -34,20 +40,6 @@ function specialtyToSubsystem(specialty) {
   return map[specialty] || null;
 }
 
-function getParamStatus(param, rawVal) {
-  if (rawVal === undefined || rawVal === null || Number.isNaN(Number(rawVal))) {
-    return 'NORMAL';
-  }
-  const num = Number(rawVal);
-  if (param.isBinary) return num >= 1 ? 'CRITICAL' : 'NORMAL';
-
-  if (param.criticalThreshold !== undefined && num >= param.criticalThreshold) return 'CRITICAL';
-  if (param.lowCriticalThreshold !== undefined && num <= param.lowCriticalThreshold) return 'CRITICAL';
-  if (param.warningThreshold !== undefined && num >= param.warningThreshold) return 'WARNING';
-  if (param.lowWarningThreshold !== undefined && num <= param.lowWarningThreshold) return 'WARNING';
-  return 'NORMAL';
-}
-
 function formatProtocolLabel(protocol, source) {
   if (protocol === 'ESP32 → AWS IoT' || protocol === 'AWS Cloud') return protocol;
   if (source === 'AWS_CLOUD') return 'AWS Cloud';
@@ -55,48 +47,6 @@ function formatProtocolLabel(protocol, source) {
   if (protocol === 'MQTT') return 'MQTT Stream';
   if (protocol === 'HTTP_REST') return 'REST Ingest';
   return 'Live Sensor';
-}
-
-function AreaSparkline({ values = [], status = 'NORMAL' }) {
-  if (!values || values.length < 2) {
-    return <span style={{ fontSize: '0.72rem', color: '#94a3b8' }}>Awaiting samples…</span>;
-  }
-  const color =
-    status === 'CRITICAL'
-      ? '#c92a2a'
-      : status === 'WARNING'
-      ? '#d97706'
-      : status === 'UNKNOWN'
-      ? '#64748b'
-      : '#15803d';
-  const fill =
-    status === 'CRITICAL'
-      ? 'rgba(201, 42, 42, 0.12)'
-      : status === 'WARNING'
-      ? 'rgba(217, 119, 6, 0.12)'
-      : status === 'UNKNOWN'
-      ? 'rgba(100, 116, 139, 0.12)'
-      : 'rgba(21, 128, 61, 0.12)';
-
-  const min = Math.min(...values);
-  const max = Math.max(...values);
-  const range = max - min || 1;
-  const w = 112;
-  const h = 28;
-  const coords = values.map((v, idx) => {
-    const x = (idx / (values.length - 1)) * w;
-    const y = h - ((v - min) / range) * (h - 6) - 3;
-    return [Number(x.toFixed(1)), Number(y.toFixed(1))];
-  });
-  const linePoints = coords.map(([x, y]) => `${x},${y}`).join(' ');
-  const areaPoints = `0,${h} ${linePoints} ${w},${h}`;
-
-  return (
-    <svg width={w} height={h} style={{ display: 'block', overflow: 'visible' }}>
-      <polygon fill={fill} points={areaPoints} />
-      <polyline fill="none" stroke={color} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" points={linePoints} />
-    </svg>
-  );
 }
 
 function ParamGaugeBar({ param, value, status, equipmentProfile, isAwsMode }) {
@@ -198,6 +148,11 @@ export default function TelemetryPanel({
   const [faultSubsystem, setFaultSubsystem] = useState('traction_motor');
   const [busyFault, setBusyFault] = useState(false);
   const [feedback, setFeedback] = useState('');
+  const [showExport, setShowExport] = useState(false);
+  const [exportDays, setExportDays] = useState(10);
+  const [exportScope, setExportScope] = useState('subsystem');
+  const [exportBusy, setExportBusy] = useState(false);
+  const [exportNote, setExportNote] = useState(null);
   const [espTestPayload, setEspTestPayload] = useState({
     temperature: '44.5',
     vibration: '0',
@@ -250,6 +205,47 @@ export default function TelemetryPanel({
     }
     return map;
   }, [register, selectedSubsystem]);
+
+  async function handleDownloadReadings() {
+    if (!selectedLoco?.nodeId) return;
+    setExportBusy(true);
+    setExportNote(null);
+    try {
+      const result = await api.downloadTelemetryExport({
+        nodeId: selectedLoco.nodeId,
+        subsystem: exportScope === 'all' ? 'all' : selectedSubsystem,
+        days: exportDays,
+        format: 'pdf',
+      });
+
+      if (result.rows === 0) {
+        setExportNote({
+          error: true,
+          text: `No archived readings found for ${selectedLoco.nodeId} in the last ${exportDays} ${
+            exportDays === 1 ? 'day' : 'days'
+          }. The archive fills as readings arrive, so an older window may still be empty.`,
+        });
+        return;
+      }
+
+      const covered =
+        result.from && result.to
+          ? ` covering ${new Date(result.from).toLocaleString()} → ${new Date(result.to).toLocaleString()}`
+          : '';
+      const printed =
+        result.printedRows && result.printedRows < result.rows
+          ? ` The report prints the most recent ${result.printedRows} of them.`
+          : '';
+      setExportNote({
+        error: false,
+        text: `Downloaded ${result.filename} — ${result.rows} readings${covered}.${printed}`,
+      });
+    } catch (err) {
+      setExportNote({ error: true, text: `Download failed: ${err.message}` });
+    } finally {
+      setExportBusy(false);
+    }
+  }
 
   async function handleTriggerFault() {
     setBusyFault(true);
@@ -344,18 +340,18 @@ export default function TelemetryPanel({
         <div>
           <h3 style={{ margin: 0, color: 'var(--navy)', fontSize: '1.08rem' }}>
             {user?.role === 'RAILWAY_BOARD'
-              ? 'National Locomotive Fleet Diagnostics (All 5 Nodes)'
+              ? 'All-India Train Health Check'
               : user?.role === 'MAINTENANCE_SUPERVISOR'
               ? `${user.state} (${user.zoneCode}) Zone Fleet Diagnostics`
               : user?.role === 'MAINTENANCE_ENGINEER'
               ? 'Assigned Locomotive Diagnostics'
-              : `${user?.depot || 'Depot'} Fleet Diagnostics`}
+              : `${user?.depot || 'Depot'} Assigned Maintenance Train Health`}
           </h3>
-          <div style={{ fontSize: '0.79rem', color: 'var(--muted)', marginTop: 2 }}>
-            {isEngineer
-              ? 'Monitor live subsystem readings, freshness, and sensor logs for your assigned train.'
-              : `Live health and subsystem telemetry across ${locomotives.length} ${locomotives.length === 1 ? 'locomotive' : 'locomotives'} in your scope.`}
-          </div>
+          {isEngineer && (
+            <div style={{ fontSize: '0.79rem', color: 'var(--muted)', marginTop: 2 }}>
+              Monitor live subsystem readings, freshness, and sensor logs for your assigned train.
+            </div>
+          )}
         </div>
 
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
@@ -571,11 +567,6 @@ MQTT Topic: locopulse/LOCO-01/traction_motor`}</pre>
                 <span className={`status-badge status-${selectedSubStatus}`}>
                   {activeSpec?.label || selectedSubsystem}: {selectedSubStatus}
                 </span>
-                {selectedSubState.dataStatus && (
-                  <span className={`status-badge status-${selectedSubState.dataStatus}`}>
-                    Data: {selectedSubState.dataStatus.replace(/_/g, ' ')}
-                  </span>
-                )}
                 {selectedLoco.isPhysicalTractionNode && selectedSubsystem === 'traction_motor' && (
                   <span className="status-badge status-INFO">
                     {selectedLoco.esp32Online ? 'ESP32 Connected' : 'ESP32 Bench Node'}
@@ -609,7 +600,6 @@ MQTT Topic: locopulse/LOCO-01/traction_motor`}</pre>
             {Object.entries(register).map(([subKey, spec]) => {
               const st = selectedLoco.subsystems?.[subKey]?.status || 'NORMAL';
               const active = selectedSubsystem === subKey;
-              const isMySpecialty = isEngineer && subKey === engineerSubKey;
 
               return (
                 <button
@@ -633,10 +623,7 @@ MQTT Topic: locopulse/LOCO-01/traction_motor`}</pre>
                           : '#22c55e',
                     }}
                   />
-                  <span>
-                    {spec.label}
-                    {isMySpecialty ? ' ★' : ''}
-                  </span>
+                  <span>{spec.label}</span>
                 </button>
               );
             })}
@@ -734,11 +721,129 @@ MQTT Topic: locopulse/LOCO-01/traction_motor`}</pre>
                 </div>
               </div>
 
+              {/* Combined Multi-Sensor Trend Chart (time × sensor value) */}
+              <div>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10, gap: 10, flexWrap: 'wrap' }}>
+                  <div style={{ fontWeight: 700, fontSize: '0.92rem', color: 'var(--navy)', display: 'flex', alignItems: 'center', gap: 7 }}>
+                    <LineChart size={15} /> {activeSpec.label} Combined Sensor Trend
+                  </div>
+                  <span style={{ fontSize: '0.76rem', color: 'var(--muted)' }}>
+                    Last {currentHistory.length} readings
+                  </span>
+                </div>
+
+                <TelemetryTrendChart
+                  parameters={activeSpec.parameters}
+                  history={currentHistory}
+                  subsystemLabel={activeSpec.label}
+                />
+              </div>
+
               {/* Clean Human-Readable Recent Readings Table */}
               <div>
-                <div style={{ fontWeight: 700, fontSize: '0.92rem', color: 'var(--navy)', marginBottom: 10, display: 'flex', alignItems: 'center', gap: 7 }}>
-                  <Activity size={15} /> Recent {activeSpec.label} Readings Log
+                <div
+                  style={{
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    alignItems: 'center',
+                    gap: 10,
+                    flexWrap: 'wrap',
+                    marginBottom: 10,
+                  }}
+                >
+                  <div style={{ fontWeight: 700, fontSize: '0.92rem', color: 'var(--navy)', display: 'flex', alignItems: 'center', gap: 7 }}>
+                    <Activity size={15} /> Recent {activeSpec.label} Readings Log
+                  </div>
+                  <button
+                    type="button"
+                    className={`btn btn-sm ${showExport ? 'btn-primary' : 'btn-outline'}`}
+                    onClick={() => setShowExport((v) => !v)}
+                  >
+                    <Download size={14} /> Download Sensor Data
+                    {showExport ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
+                  </button>
                 </div>
+
+                {showExport && (
+                  <div
+                    className="animate-in"
+                    style={{
+                      border: '1px solid var(--border)',
+                      borderRadius: 10,
+                      background: '#f8fafc',
+                      padding: '12px 14px',
+                      marginBottom: 12,
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: 10,
+                    }}
+                  >
+                    <div style={{ fontSize: '0.78rem', color: 'var(--muted)' }}>
+                      PDF report of the archived sensor readings for <strong>{selectedLoco.nodeId}</strong> — up to the
+                      last 10 days: per-parameter min/average/max summary, severity breakdown, and the reading table
+                      with timestamps, values with units and feed source.
+                    </div>
+
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, alignItems: 'flex-end' }}>
+                      <div style={{ flex: '1 1 140px' }}>
+                        <label style={{ fontSize: '0.72rem', fontWeight: 600, color: 'var(--muted)' }}>Time range</label>
+                        <select
+                          className="form-control"
+                          value={exportDays}
+                          onChange={(e) => setExportDays(Number(e.target.value))}
+                        >
+                          <option value={1}>Last 24 hours</option>
+                          <option value={3}>Last 3 days</option>
+                          <option value={7}>Last 7 days</option>
+                          <option value={10}>Last 10 days</option>
+                        </select>
+                      </div>
+
+                      <div style={{ flex: '1 1 180px' }}>
+                        <label style={{ fontSize: '0.72rem', fontWeight: 600, color: 'var(--muted)' }}>Subsystem</label>
+                        <select
+                          className="form-control"
+                          value={exportScope}
+                          onChange={(e) => setExportScope(e.target.value)}
+                        >
+                          <option value="subsystem">{activeSpec.label} only</option>
+                          <option value="all">All 5 subsystems</option>
+                        </select>
+                      </div>
+
+                      <div style={{ flex: '1 1 140px' }}>
+                        <label style={{ fontSize: '0.72rem', fontWeight: 600, color: 'var(--muted)' }}>File format</label>
+                        <div
+                          className="form-control"
+                          style={{ display: 'flex', alignItems: 'center', gap: 7, background: '#fff', color: 'var(--text)' }}
+                        >
+                          <FileText size={14} color="var(--navy)" /> PDF report
+                        </div>
+                      </div>
+
+                      <button
+                        type="button"
+                        className="btn btn-primary btn-sm"
+                        disabled={exportBusy}
+                        onClick={handleDownloadReadings}
+                      >
+                        <Download size={14} /> {exportBusy ? 'Preparing…' : 'Download PDF'}
+                      </button>
+                    </div>
+
+                    {exportNote && (
+                      <div
+                        style={{
+                          fontSize: '0.77rem',
+                          color: exportNote.error ? 'var(--red)' : 'var(--green)',
+                          fontWeight: 600,
+                        }}
+                      >
+                        {exportNote.text}
+                      </div>
+                    )}
+                  </div>
+                )}
 
                 {currentHistory.length === 0 ? (
                   <div style={{ padding: 18, borderRadius: 8, background: '#f8fafc', color: 'var(--muted)', fontSize: '0.83rem' }}>

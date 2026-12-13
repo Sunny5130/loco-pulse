@@ -8,8 +8,20 @@ import {
 } from '../config/constants.js';
 import { User } from '../models/User.js';
 import { requireAuth } from '../middleware/auth.js';
+import {
+  destroyChatAttachment,
+  fetchChatAttachmentBuffer,
+  isCloudinaryEnabled,
+  uploadAvatar,
+} from '../services/cloudinaryService.js';
 
 const router = express.Router();
+
+const AVATAR_MAX_BYTES = 4 * 1024 * 1024; // 4 MB before transformation
+const AVATAR_MIME_TYPES = ['image/png', 'image/jpeg', 'image/jpg', 'image/webp'];
+
+// Photo arrives base64-encoded, so this route needs more than the 1mb default
+const avatarJson = express.json({ limit: '8mb' });
 
 function signToken(user) {
   return jwt.sign(
@@ -159,6 +171,178 @@ router.post('/login', async (req, res) => {
 
 router.get('/me', requireAuth, async (req, res) => {
   return res.json({ user: req.user.toSafeJSON() });
+});
+
+/**
+ * Upload or replace your own profile photo.
+ */
+router.post('/avatar', requireAuth, avatarJson, async (req, res) => {
+  try {
+    if (!isCloudinaryEnabled()) {
+      return res
+        .status(503)
+        .json({ error: 'Image storage is not configured on this server.' });
+    }
+
+    const { filename, mimeType, dataBase64 } = req.body || {};
+    if (!mimeType || !dataBase64) {
+      return res.status(400).json({ error: 'An image file is required.' });
+    }
+    if (!AVATAR_MIME_TYPES.includes(mimeType)) {
+      return res
+        .status(400)
+        .json({ error: 'Profile photo must be a PNG, JPEG or WebP image.' });
+    }
+
+    let buffer;
+    try {
+      buffer = Buffer.from(String(dataBase64), 'base64');
+    } catch {
+      return res.status(400).json({ error: 'Could not decode the image.' });
+    }
+    if (buffer.length === 0) {
+      return res.status(400).json({ error: 'The image file is empty.' });
+    }
+    if (buffer.length > AVATAR_MAX_BYTES) {
+      return res.status(400).json({
+        error: `Profile photo must be ${AVATAR_MAX_BYTES / (1024 * 1024)} MB or smaller.`,
+      });
+    }
+
+    const up = await uploadAvatar({
+      buffer,
+      filename: filename || 'avatar',
+      userId: req.user._id,
+    });
+
+    // Cloudinary may re-encode on upload, so trust its reported format over the
+    // browser's declared type — the GET route sends this back with `nosniff`.
+    const FORMAT_MIME = {
+      png: 'image/png',
+      jpg: 'image/jpeg',
+      jpeg: 'image/jpeg',
+      webp: 'image/webp',
+    };
+
+    req.user.avatar = {
+      publicId: up.publicId,
+      resourceType: up.resourceType,
+      format: up.format,
+      mimeType: FORMAT_MIME[String(up.format).toLowerCase()] || mimeType,
+      updatedAt: new Date(),
+    };
+    await req.user.save();
+
+    return res.json({ user: req.user.toSafeJSON() });
+  } catch (err) {
+    return res.status(500).json({ error: err.message });
+  }
+});
+
+/**
+ * Remove your own profile photo.
+ */
+router.delete('/avatar', requireAuth, async (req, res) => {
+  try {
+    const existing = req.user.avatar?.publicId;
+    if (existing) {
+      await destroyChatAttachment(existing, req.user.avatar.resourceType || 'image');
+    }
+    req.user.avatar = {
+      publicId: '',
+      resourceType: '',
+      format: '',
+      mimeType: '',
+      updatedAt: null,
+    };
+    await req.user.save();
+    return res.json({ user: req.user.toSafeJSON() });
+  } catch (err) {
+    return res.status(500).json({ error: err.message });
+  }
+});
+
+/**
+ * Serve any colleague's profile photo.
+ *
+ * Proxied through the API for the same reason chat attachments are: the stored
+ * asset is authenticated, so its Cloudinary URL never reaches the browser.
+ */
+router.get('/avatar/:userId', requireAuth, async (req, res) => {
+  try {
+    const target = await User.findById(req.params.userId).select('avatar');
+    if (!target?.avatar?.publicId) {
+      return res.status(404).json({ error: 'No profile photo set.' });
+    }
+
+    const bytes = await fetchChatAttachmentBuffer({
+      publicId: target.avatar.publicId,
+      resourceType: target.avatar.resourceType || 'image',
+      format: target.avatar.format,
+    });
+
+    res.setHeader('Content-Type', target.avatar.mimeType || 'image/jpeg');
+    res.setHeader('Content-Length', bytes.length);
+    res.setHeader('Cache-Control', 'private, max-age=300');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    return res.send(bytes);
+  } catch (err) {
+    return res.status(502).json({ error: `Could not load profile photo: ${err.message}` });
+  }
+});
+
+/**
+ * NOTE: There is intentionally no self-service profile update endpoint.
+ * Name, employee ID, role, state, zone, depot and specialty are all identity
+ * and hierarchy fields fixed at registration. Password is the only credential
+ * a user may change about themselves.
+ */
+
+/**
+ * Change own password. Requires the current password for confirmation.
+ * Issues a fresh token so the session stays valid after the change.
+ */
+router.post('/change-password', requireAuth, async (req, res) => {
+  try {
+    const { currentPassword, newPassword, confirmPassword } = req.body;
+
+    if (!currentPassword || !newPassword) {
+      return res
+        .status(400)
+        .json({ error: 'Current password and new password are required.' });
+    }
+
+    if (confirmPassword !== undefined && newPassword !== confirmPassword) {
+      return res.status(400).json({ error: 'New password and confirmation do not match.' });
+    }
+
+    if (String(newPassword).length < 6) {
+      return res.status(400).json({ error: 'New password must be at least 6 characters.' });
+    }
+
+    const valid = await req.user.comparePassword(currentPassword);
+    if (!valid) {
+      return res.status(401).json({ error: 'Current password is incorrect.' });
+    }
+
+    if (currentPassword === newPassword) {
+      return res
+        .status(400)
+        .json({ error: 'New password must be different from the current password.' });
+    }
+
+    req.user.passwordHash = await bcrypt.hash(newPassword, 10);
+    await req.user.save();
+
+    const token = signToken(req.user);
+    return res.json({
+      message: 'Password updated successfully.',
+      token,
+      user: req.user.toSafeJSON(),
+    });
+  } catch (err) {
+    return res.status(500).json({ error: err.message });
+  }
 });
 
 /**
