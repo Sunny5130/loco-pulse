@@ -1,6 +1,7 @@
 import { Fragment, useEffect, useMemo, useState } from 'react';
 import { api } from '../api';
-import { cleanFaultSummary } from '../lib/faultText';
+import { cleanFaultSummary, formatDetectedAt } from '../lib/faultText';
+import { isAwaitingAssignment } from '../lib/fleet';
 import {
   AlertTriangle,
   Building2,
@@ -317,6 +318,21 @@ export default function SupervisorHub({
                       <div style={{ fontSize: '0.79rem', color: 'var(--muted)', marginTop: 2 }}>
                         Location: <strong>{ticket.trainLocation}</strong> • Nearest Depot: <strong>{ticket.workshopDepot}</strong>
                       </div>
+                      {formatDetectedAt(ticket) && (
+                        <div
+                          style={{
+                            display: 'flex',
+                            alignItems: 'center',
+                            gap: 5,
+                            fontSize: '0.79rem',
+                            color: 'var(--muted)',
+                            marginTop: 2,
+                          }}
+                        >
+                          <Clock size={12} />
+                          Fault Detected: <strong>{formatDetectedAt(ticket)}</strong>
+                        </div>
+                      )}
                       <div style={{ fontSize: '0.79rem', marginTop: 4 }}>
                         {cleanFaultSummary(ticket.faultSummary)}
                       </div>
@@ -694,7 +710,9 @@ export default function SupervisorHub({
                 </div>
                 <div style={{ fontWeight: 700, marginTop: 6 }}>{loco.name}</div>
                 <div style={{ fontSize: '0.78rem', color: 'var(--muted)', marginTop: 2 }}>
-                  Location: {loco.currentLocation} • Depot: {loco.nearestDepot}
+                  {isAwaitingAssignment(loco)
+                    ? `In service • ${loco.state}`
+                    : `Location: ${loco.currentLocation} • Depot: ${loco.nearestDepot}`}
                 </div>
               </div>
             );

@@ -67,6 +67,37 @@ function fmtTime(ts) {
   return new Date(ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
 }
 
+/**
+ * Axis/tooltip stamps follow the window being shown: seconds for a live view,
+ * clock time within a day, and day + time once the range spans several days.
+ */
+function makeTimeFormatters(spanMs) {
+  const DAY = 24 * 60 * 60 * 1000;
+  if (spanMs > 1.5 * DAY) {
+    return {
+      axis: (ts) => new Date(ts).toLocaleString([], { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }),
+      full: (ts) =>
+        new Date(ts).toLocaleString([], {
+          day: '2-digit',
+          month: 'short',
+          hour: '2-digit',
+          minute: '2-digit',
+        }),
+    };
+  }
+  if (spanMs > 6 * 60 * 60 * 1000) {
+    return {
+      axis: (ts) => new Date(ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+      full: (ts) =>
+        `${new Date(ts).toLocaleDateString([], { day: '2-digit', month: 'short' })} ${new Date(ts).toLocaleTimeString([], {
+          hour: '2-digit',
+          minute: '2-digit',
+        })}`,
+    };
+  }
+  return { axis: fmtTime, full: fmtTime };
+}
+
 function spreadLabels(labels, top, bottom, gap) {
   const sorted = [...labels].sort((a, b) => a.y - b.y);
   let cursor = top;
@@ -87,6 +118,12 @@ export default function TelemetryTrendChart({
   history = [],
   subsystemLabel = '',
   defaultFocusKey = null,
+  range = 'live',
+  rangeOptions = [],
+  onRangeChange = null,
+  rangeMeta = null,
+  loading = false,
+  error = null,
 }) {
   const wrapRef = useRef(null);
   const [width, setWidth] = useState(880);
@@ -152,6 +189,7 @@ export default function TelemetryTrendChart({
   const t0 = rows.length ? rows[0].t : 0;
   const t1 = rows.length ? rows[rows.length - 1].t : 1;
   const tSpan = t1 - t0;
+  const timeFmt = useMemo(() => makeTimeFormatters(tSpan), [tSpan]);
 
   const xFor = (t) => (tSpan > 0 ? PAD.left + ((t - t0) / tSpan) * plotW : PAD.left + plotW / 2);
 
@@ -217,25 +255,97 @@ export default function TelemetryTrendChart({
   const hoverX = hoverRow ? xFor(hoverRow.t) : 0;
   const tooltipLeft = hoverX > PAD.left + plotW * 0.6 ? hoverX - 196 : hoverX + 14;
 
+  const isLiveRange = range === 'live';
+  const activeRangeLabel =
+    rangeOptions.find((o) => o.key === range)?.label || (isLiveRange ? 'Live (latest readings)' : range);
+
+  /* Time-range dropdown — applies to the combined view and to each single-sensor view. */
+  const rangeBar = rangeOptions.length > 0 && (
+    <div
+      style={{
+        display: 'flex',
+        flexWrap: 'wrap',
+        gap: 8,
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        marginBottom: 8,
+        paddingBottom: 8,
+        borderBottom: '1px solid var(--border)',
+      }}
+    >
+      <label style={{ display: 'inline-flex', alignItems: 'center', gap: 7, fontSize: '0.75rem', color: INK_SOFT, fontWeight: 700 }}>
+        Time range
+        <select
+          value={range}
+          disabled={!onRangeChange}
+          onChange={(e) => onRangeChange?.(e.target.value)}
+          style={{
+            border: '1px solid var(--border)',
+            borderRadius: 8,
+            padding: '5px 9px',
+            fontSize: '0.76rem',
+            fontWeight: 700,
+            color: INK,
+            background: '#fff',
+            cursor: onRangeChange ? 'pointer' : 'default',
+          }}
+        >
+          {rangeOptions.map((opt) => (
+            <option key={opt.key} value={opt.key}>
+              {opt.label}
+            </option>
+          ))}
+        </select>
+      </label>
+
+      <span style={{ fontSize: '0.72rem', color: INK_SOFT, display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+        {loading ? (
+          'Loading range…'
+        ) : isLiveRange ? (
+          <>
+            <span style={{ width: 7, height: 7, borderRadius: 999, background: '#16a34a', display: 'inline-block' }} />
+            Live feed — updates as readings arrive
+          </>
+        ) : (
+          <>
+            {rangeMeta?.pointCount ? `${rangeMeta.pointCount} plotted points` : `${rows.length} plotted points`}
+            {rangeMeta?.sampled ? ' · averaged per time bucket' : ''}
+            {rangeMeta?.storedRows ? ` · from ${rangeMeta.storedRows} stored readings` : ''}
+          </>
+        )}
+      </span>
+    </div>
+  );
+
   if (series.length === 0 || rows.length < 2) {
     return (
-      <div
-        style={{
-          border: '1px solid var(--border)',
-          borderRadius: 11,
-          padding: 24,
-          background: '#fcfdff',
-          color: 'var(--muted)',
-          fontSize: '0.83rem',
-        }}
-      >
-        Collecting sensor samples — the combined trend chart appears once at least two readings have arrived.
+      <div style={{ border: '1px solid var(--border)', borderRadius: 11, background: '#ffffff', padding: '12px 14px' }}>
+        {rangeBar}
+        <div
+          style={{
+            borderRadius: 9,
+            padding: 20,
+            background: '#fcfdff',
+            color: 'var(--muted)',
+            fontSize: '0.83rem',
+          }}
+        >
+          {error
+            ? `Could not load this range: ${error}`
+            : loading
+            ? 'Loading readings for this range…'
+            : isLiveRange
+            ? 'Collecting sensor samples — the trend chart appears once at least two readings have arrived.'
+            : `No stored readings for ${activeRangeLabel.toLowerCase()}. History builds up as readings are archived, so an older window can still be empty — switch back to the live view to see the newest data.`}
+        </div>
       </div>
     );
   }
 
   return (
     <div style={{ border: '1px solid var(--border)', borderRadius: 11, background: '#ffffff', padding: '12px 14px 10px' }}>
+      {rangeBar}
+
       {/* Sensor selector / legend */}
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center', marginBottom: 6 }}>
         <button
@@ -283,9 +393,14 @@ export default function TelemetryTrendChart({
       </div>
 
       <div style={{ fontSize: '0.71rem', color: INK_SOFT, marginBottom: 2 }}>
+        <strong style={{ color: INK }}>{activeRangeLabel}</strong>
+        {rows.length > 1 ? ` · ${timeFmt.full(t0)} → ${timeFmt.full(t1)}` : ''} ·{' '}
         {focused
           ? `${subsystemLabel ? `${subsystemLabel} — ` : ''}${focused.label} over time · vertical axis in ${focused.unit}`
           : 'Time on the horizontal axis. Units differ per sensor, so each line is scaled to its own range — real values with units are on the line ends and in the tooltip. Click a sensor for its real axis.'}
+        {!isLiveRange && rangeMeta?.sampled
+          ? ` Each point is the average of the readings in a ${Math.max(1, Math.round((rangeMeta.bucketMs || 0) / 60000))}-minute bucket.`
+          : ''}
       </div>
 
       <div ref={wrapRef} style={{ position: 'relative', width: '100%' }}>
@@ -392,7 +507,7 @@ export default function TelemetryTrendChart({
                   fill={INK_SOFT}
                   style={{ fontVariantNumeric: 'tabular-nums' }}
                 >
-                  {fmtTime(t)}
+                  {timeFmt.axis(t)}
                 </text>
               </g>
             );
@@ -493,7 +608,7 @@ export default function TelemetryTrendChart({
             }}
           >
             <div style={{ fontWeight: 800, color: INK, marginBottom: 5, fontVariantNumeric: 'tabular-nums' }}>
-              {fmtTime(hoverRow.t)}
+              {timeFmt.full(hoverRow.t)}
             </div>
             {visible.map((s) => {
               const pt = s.points.find((p) => p.t === hoverRow.t);

@@ -1074,6 +1074,24 @@ input, select, textarea {
   background: var(--border);
 }
 
+/* One chat can carry several jobs, so a band marks where each one starts. */
+.chat-ticket-sep {
+  display: flex;
+  justify-content: center;
+  margin: 10px 0 2px;
+}
+
+.chat-ticket-sep span {
+  background: #eef3fa;
+  border: 1px solid var(--border);
+  color: var(--navy);
+  border-radius: 999px;
+  padding: 4px 13px;
+  font-size: 0.74rem;
+  font-weight: 700;
+  text-align: center;
+}
+
 .chat-msg {
   display: flex;
   gap: 9px;

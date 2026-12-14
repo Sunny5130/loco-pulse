@@ -1,8 +1,11 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { api, API_BASE } from '../api';
 import AreaSparkline from './AreaSparkline';
+import ReadingsLogTable from './ReadingsLogTable';
 import TelemetryTrendChart from './TelemetryTrendChart';
 import { getParamStatus } from '../lib/telemetry';
+import { isAwaitingAssignment, locoPostingLabel } from '../lib/fleet';
+import { useTelemetryRange } from '../lib/useTelemetryRange';
 import {
   Activity,
   AlertTriangle,
@@ -38,15 +41,6 @@ function specialtyToSubsystem(specialty) {
     BRAKING_SYSTEM: 'braking_system',
   };
   return map[specialty] || null;
-}
-
-function formatProtocolLabel(protocol, source) {
-  if (protocol === 'ESP32 → AWS IoT' || protocol === 'AWS Cloud') return protocol;
-  if (source === 'AWS_CLOUD') return 'AWS Cloud';
-  if (source === 'PHYSICAL_ESP32') return 'ESP32 Hardware';
-  if (protocol === 'MQTT') return 'MQTT Stream';
-  if (protocol === 'HTTP_REST') return 'REST Ingest';
-  return 'Live Sensor';
 }
 
 function ParamGaugeBar({ param, value, status, equipmentProfile, isAwsMode }) {
@@ -195,16 +189,15 @@ export default function TelemetryPanel({
 
   const currentHistory = historyBySub[`${selectedLoco?.nodeId}:${selectedSubsystem}`] || [];
 
-  const paramLabelLookup = useMemo(() => {
-    const map = {};
-    const spec = register[selectedSubsystem];
-    if (spec?.parameters) {
-      for (const p of spec.parameters) {
-        map[p.key] = { label: p.label, unit: p.unit };
-      }
-    }
-    return map;
-  }, [register, selectedSubsystem]);
+  const {
+    range: chartRange,
+    setRange: setChartRange,
+    rangeOptions,
+    rangeMeta,
+    loading: rangeLoading,
+    error: rangeError,
+    chartHistory,
+  } = useTelemetryRange(selectedLoco?.nodeId, selectedSubsystem, currentHistory);
 
   async function handleDownloadReadings() {
     if (!selectedLoco?.nodeId) return;
@@ -530,7 +523,7 @@ MQTT Topic: locopulse/LOCO-01/traction_motor`}</pre>
                 {loco.name}
               </div>
               <div style={{ fontSize: '0.75rem', color: 'var(--muted)', marginTop: 2 }}>
-                {loco.currentLocation} • {loco.nearestDepot}
+                {locoPostingLabel(loco)}
               </div>
 
               <div className="diag-sub-dots">
@@ -572,10 +565,17 @@ MQTT Topic: locopulse/LOCO-01/traction_motor`}</pre>
               </h3>
               <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', fontSize: '0.8rem', color: 'var(--muted)' }}>
                 <MapPin size={14} />
-                <span>
-                  Location: <strong>{selectedLoco.currentLocation}</strong> • Depot:{' '}
-                  <strong>{selectedLoco.nearestDepot}</strong> ({selectedLoco.state})
-                </span>
+                {isAwaitingAssignment(selectedLoco) ? (
+                  <span>
+                    In service in <strong>{selectedLoco.state}</strong> ({selectedLoco.zoneCode}) •
+                    Not assigned to a depot
+                  </span>
+                ) : (
+                  <span>
+                    Location: <strong>{selectedLoco.currentLocation}</strong> • Depot:{' '}
+                    <strong>{selectedLoco.nearestDepot}</strong> ({selectedLoco.state})
+                  </span>
+                )}
               </div>
             </div>
 
@@ -722,14 +722,22 @@ MQTT Topic: locopulse/LOCO-01/traction_motor`}</pre>
                     <LineChart size={15} /> {activeSpec.label} Combined Sensor Trend
                   </div>
                   <span style={{ fontSize: '0.76rem', color: 'var(--muted)' }}>
-                    Last {currentHistory.length} readings
+                    {chartRange === 'live'
+                      ? `Last ${currentHistory.length} readings`
+                      : rangeOptions.find((o) => o.key === chartRange)?.label || chartRange}
                   </span>
                 </div>
 
                 <TelemetryTrendChart
                   parameters={activeSpec.parameters}
-                  history={currentHistory}
+                  history={chartHistory}
                   subsystemLabel={activeSpec.label}
+                  range={chartRange}
+                  rangeOptions={rangeOptions}
+                  onRangeChange={setChartRange}
+                  rangeMeta={rangeMeta}
+                  loading={rangeLoading}
+                  error={rangeError}
                 />
               </div>
 
@@ -846,56 +854,7 @@ MQTT Topic: locopulse/LOCO-01/traction_motor`}</pre>
                       : 'Collecting initial sensor samples…'}
                   </div>
                 ) : (
-                  <div style={{ overflowX: 'auto', border: '1px solid var(--border)', borderRadius: 10 }}>
-                    <table className="data-table">
-                      <thead>
-                        <tr>
-                          <th>Time</th>
-                          <th>Status</th>
-                          <th>Recorded Sensor Values</th>
-                          <th>Feed</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {[...currentHistory].reverse().slice(0, 8).map((item, idx) => (
-                          <tr key={item._id || idx}>
-                            <td className="mono" style={{ whiteSpace: 'nowrap', fontSize: '0.78rem' }}>
-                              {new Date(item.recordedAt).toLocaleTimeString()}
-                            </td>
-                            <td>
-                              <span className={`status-badge status-${item.severity}`}>{item.severity}</span>
-                            </td>
-                            <td>
-                              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
-                                {Object.entries(item.metrics || {}).map(([k, v]) => {
-                                  const meta = paramLabelLookup[k];
-                                  return (
-                                    <span
-                                      key={k}
-                                      style={{
-                                        background: '#f1f5f9',
-                                        padding: '2px 8px',
-                                        borderRadius: 6,
-                                        fontSize: '0.76rem',
-                                      }}
-                                    >
-                                      <strong>{meta?.label || k.replace(/_/g, ' ')}:</strong>{' '}
-                                      <span className="mono">
-                                        {v} {meta?.unit || ''}
-                                      </span>
-                                    </span>
-                                  );
-                                })}
-                              </div>
-                            </td>
-                            <td style={{ whiteSpace: 'nowrap', fontSize: '0.77rem', color: 'var(--muted)' }}>
-                              {formatProtocolLabel(item.protocol, item.source)}
-                            </td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
+                  <ReadingsLogTable readings={currentHistory} parameters={activeSpec.parameters} rows={8} />
                 )}
               </div>
             </div>

@@ -6,10 +6,18 @@ import mongoose from 'mongoose';
  */
 const chatAttachmentSchema = new mongoose.Schema(
   {
+    // Null on the standing Railway Board ↔ Supervisor line, which belongs to a
+    // supervisor rather than to a ticket.
     requestId: {
       type: mongoose.Schema.Types.ObjectId,
       ref: 'MaintenanceRequest',
-      required: true,
+      default: null,
+      index: true,
+    },
+    supervisorId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'User',
+      default: null,
       index: true,
     },
     channel: {

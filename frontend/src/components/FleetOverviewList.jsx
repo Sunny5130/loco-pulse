@@ -1,5 +1,6 @@
 import { ArrowRight, Train } from 'lucide-react';
 import LocoArt from './LocoArt';
+import { locoPostingLabel } from '../lib/fleet';
 
 const SUBSYSTEM_ORDER = [
   ['traction_motor', 'Traction Motor'],
@@ -154,9 +155,7 @@ export default function FleetOverviewList({ title, locomotives = [], config, onS
                 <span className="fleet-row-name">{loco.name}</span>
                 <span className="fleet-chip-soft">{feedLabel(loco)}</span>
               </div>
-              <div className="fleet-row-sub">
-                {loco.currentLocation} • {loco.nearestDepot}
-              </div>
+              <div className="fleet-row-sub">{locoPostingLabel(loco)}</div>
               <div className="fleet-chips">
                 {entries.map((e) => (
                   <span key={e.key} className={`fleet-chip ${statusClass(e.status)}`}>

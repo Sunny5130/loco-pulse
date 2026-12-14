@@ -90,20 +90,6 @@ export function isChannelParticipant(user, ticket, channel) {
 }
 
 /**
- * Read-only oversight, which never grants the right to post:
- *  - the Railway Board may follow every channel on any ticket;
- *  - a State Supervisor may follow what their own ticket's depot AMS and
- *    engineer are saying, without talking across two levels.
- */
-function canOverseeChannel(user, ticket, channel) {
-  if (user.role === ROLES.RAILWAY_BOARD) return true;
-  if (user.role === ROLES.MAINTENANCE_SUPERVISOR && channel === CHAT_CHANNELS.AMS_ENGINEER) {
-    return idOf(ticket.supervisorId) === String(user._id);
-  }
-  return false;
-}
-
-/**
  * Channels this user may POST into — the hierarchy level directly above or
  * below them, on a ticket that is genuinely with them and still open.
  */
@@ -115,13 +101,18 @@ export function postableChannels(user, ticket) {
   });
 }
 
-/** Channels this user may READ — their own, open or closed, plus oversight. */
+/**
+ * Channels this user may READ — only the conversations they are actually in,
+ * open or closed.
+ *
+ * Nobody follows a thread they cannot answer: a user sees the level directly
+ * above and below them and nothing else, so read-only oversight threads are
+ * not listed at all.
+ */
 export function readableChannels(user, ticket) {
   if (!user || !ticket) return [];
   return ALL_CHANNELS.filter(
-    (channel) =>
-      isChannelStarted(ticket, channel) &&
-      (isChannelParticipant(user, ticket, channel) || canOverseeChannel(user, ticket, channel))
+    (channel) => isChannelStarted(ticket, channel) && isChannelParticipant(user, ticket, channel)
   );
 }
 
@@ -146,24 +137,17 @@ export function canPostChannel(user, ticket, channel) {
 /**
  * The person on the other end of this conversation, as the viewer sees it.
  *
- * Observers watch a conversation they are not in, so for them the counterpart
- * is the person doing the work.
+ * The Railway Board has no per-ticket id, so it is matched by role and always
+ * talks to the supervisor the ticket is with.
  */
 export function counterpartOf(user, ticket, channel, boardUser = null) {
   const me = String(user._id);
   const { upper, lower } = channelParticipants(ticket, channel);
   const boardSide = channel === CHAT_CHANNELS.BOARD_SUPERVISOR ? boardUser : null;
 
-  if (user.role === ROLES.RAILWAY_BOARD) {
-    return { person: lower, oversight: channel !== CHAT_CHANNELS.BOARD_SUPERVISOR };
-  }
-  if (idOf(lower) === me) {
-    return { person: upper || boardSide, oversight: false };
-  }
-  if (idOf(upper) === me) {
-    return { person: lower, oversight: false };
-  }
-  return { person: lower, oversight: true };
+  if (user.role === ROLES.RAILWAY_BOARD) return { person: lower };
+  if (idOf(lower) === me) return { person: upper || boardSide };
+  return { person: lower };
 }
 
 /** Counterpart trimmed down to what the inbox needs to draw a contact row. */
@@ -193,7 +177,7 @@ export function describeChannels(user, ticket) {
     return {
       channel,
       label: meta.label || channel,
-      direction: meta.direction || 'OVERSIGHT',
+      direction: meta.direction || '',
       counterpart: meta.counterpart || '',
       canPost: postable.includes(channel),
       isClosed: isChannelClosed(ticket, channel),
@@ -221,10 +205,7 @@ export function idOf(value) {
 }
 
 /**
- * Receipts that belong to the person you are actually talking to.
- *
- * A read-only observer — the Railway Board following an AMS <-> Engineer
- * thread, say — must never turn the engineer's ticks green, so only the two
+ * Receipts that belong to the person you are actually talking to: only the two
  * hierarchy levels that may post in the channel count. Needs `role` populated
  * on the receipt lists; both read paths do that.
  */
@@ -275,6 +256,43 @@ export function broadcastReceiptUpdate({ requestId, channel = null, kind }) {
     channel,
     kind, // 'DELIVERED' | 'READ'
   });
+}
+
+/**
+ * The standing Railway Board ↔ State Supervisor conversation.
+ *
+ * Every supervisor has exactly one, it opens with their account rather than
+ * with a ticket, it is never closed and never cleared. Tickets handed down to
+ * them add their notes to this same conversation instead of starting another.
+ */
+export async function ensureBoardConversation(supervisor) {
+  if (!supervisor || supervisor.role !== ROLES.MAINTENANCE_SUPERVISOR) return null;
+
+  const existing = await TicketMessage.findOne({
+    channel: CHAT_CHANNELS.BOARD_SUPERVISOR,
+    supervisorId: supervisor._id,
+  })
+    .select('_id')
+    .lean();
+  if (existing) return null;
+
+  const where = supervisor.state
+    ? ` for ${supervisor.state}${supervisor.zoneCode ? ` (${supervisor.zoneCode})` : ''}`
+    : '';
+  const message = await TicketMessage.create({
+    requestId: null,
+    supervisorId: supervisor._id,
+    channel: CHAT_CHANNELS.BOARD_SUPERVISOR,
+    senderId: null,
+    senderName: 'LocoPulse System',
+    senderRole: 'SYSTEM',
+    isSystem: true,
+    body:
+      `Direct line opened between Railway Board Management and ${supervisor.name}` +
+      `${where}. This conversation stays open permanently — every zone matter can be raised here.`,
+  });
+  broadcastMessagePointer(message);
+  return message;
 }
 
 /**

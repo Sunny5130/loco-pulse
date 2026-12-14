@@ -55,7 +55,6 @@ const QUICK_REPLIES = {
     'Please treat this as priority.',
     'Received, thanks — closing this off.',
   ],
-  OVERSIGHT: [],
 };
 
 function formatBytes(bytes) {
@@ -230,6 +229,9 @@ export default function ChatPanel({ user, config, initialRequestId = null, chatS
   const [messages, setMessages] = useState([]);
   const [canPost, setCanPost] = useState(false);
   const [isClosed, setIsClosed] = useState(false);
+  // The ticket a new message is filed against, and every ticket in this chat
+  const [postsTo, setPostsTo] = useState(null);
+  const [tickets, setTickets] = useState([]);
   const [loadingMessages, setLoadingMessages] = useState(false);
   const [tab, setTab] = useState('ALL');
   const [searchOpen, setSearchOpen] = useState(false);
@@ -287,13 +289,14 @@ export default function ChatPanel({ user, config, initialRequestId = null, chatS
     }
 
     if (!q) return list;
-    return list.filter((c) =>
-      `${c.counterpart?.name || ''} ${c.counterpart?.roleLabel || ''} ${c.ticketCode} ${c.nodeId} ${
-        c.locomotiveName
-      } ${c.workshopDepot || ''}`
+    return list.filter((c) => {
+      const ticketText = (c.tickets || [])
+        .map((t) => `${t.ticketCode} ${t.nodeId} ${t.locomotiveName} ${t.workshopDepot || ''}`)
+        .join(' ');
+      return `${c.counterpart?.name || ''} ${c.counterpart?.roleLabel || ''} ${ticketText}`
         .toLowerCase()
-        .includes(q)
-    );
+        .includes(q);
+    });
   }, [conversations, search, tab]);
 
   const active = useMemo(
@@ -306,7 +309,9 @@ export default function ChatPanel({ user, config, initialRequestId = null, chatS
   useEffect(() => {
     if (!initialRequestId || conversations.length === 0) return;
     if (openedForRef.current === initialRequestId) return;
-    const match = conversations.find((c) => String(c.requestId) === String(initialRequestId));
+    const match = conversations.find((c) =>
+      (c.tickets || []).some((t) => String(t.requestId) === String(initialRequestId))
+    );
     if (match) {
       openedForRef.current = initialRequestId;
       setSelectedId(match.id);
@@ -342,16 +347,20 @@ export default function ChatPanel({ user, config, initialRequestId = null, chatS
       }
       if (!silent) setLoadingMessages(true);
       try {
-        const res = await api.getChatMessages(active.requestId, active.channel);
+        const res = await api.getConversation(active.channel, active.peerId);
         setMessages(res.messages || []);
         setCanPost(Boolean(res.canPost));
         setIsClosed(Boolean(res.isClosed));
+        // Replies land on the ticket still in play, which the server picks.
+        setPostsTo(res.postsTo || null);
+        setTickets(res.tickets || []);
         setError('');
       } catch (err) {
         if (!silent) {
           setError(err.message);
           setMessages([]);
           setCanPost(false);
+          setPostsTo(null);
         }
       } finally {
         if (!silent) setLoadingMessages(false);
@@ -393,7 +402,7 @@ export default function ChatPanel({ user, config, initialRequestId = null, chatS
     setError('');
     try {
       const next = !active.isArchived;
-      await api.archiveChatThread(active.requestId, active.channel, next);
+      await api.archiveConversation(active.channel, active.peerId, next);
       setNotice(next ? 'Conversation archived.' : 'Conversation restored to your inbox.');
       setMenuOpen(false);
       await loadThreads();
@@ -407,8 +416,10 @@ export default function ChatPanel({ user, config, initialRequestId = null, chatS
   async function handleDelete() {
     if (!active) return;
     const who = active.counterpart?.name || 'this contact';
+    const scope =
+      active.ticketCount > 1 ? ` (all ${active.ticketCount} tickets you share)` : '';
     const ok = window.confirm(
-      `Clear your conversation with ${who} on ${active.ticketCode}?\n\n` +
+      `Clear your conversation with ${who}${scope}?\n\n` +
         'This removes it for you only. The other side keeps the full ' +
         'conversation, and it will come back here if they reply.'
     );
@@ -417,7 +428,7 @@ export default function ChatPanel({ user, config, initialRequestId = null, chatS
     setBusyAction(true);
     setError('');
     try {
-      await api.deleteChatThread(active.requestId, active.channel);
+      await api.clearConversation(active.channel, active.peerId);
       setNotice('Cleared from your inbox. The other side keeps the record.');
       setMenuOpen(false);
       setSelectedId(null);
@@ -472,8 +483,7 @@ export default function ChatPanel({ user, config, initialRequestId = null, chatS
           dataBase64: await fileToBase64(file),
         }))
       );
-      await api.sendChatMessage(active.requestId, {
-        channel: active.channel,
+      await api.sendConversationMessage(active.channel, active.peerId, {
         body: text,
         attachments,
       });
@@ -493,20 +503,44 @@ export default function ChatPanel({ user, config, initialRequestId = null, chatS
   const counterpartRole =
     config?.roleLabels?.[counterpart?.role] || counterpart?.roleLabel || '';
 
-  // Group messages under day separators
+  /**
+   * Day separators, plus a ticket separator whenever the conversation moves to
+   * another locomotive: one chat per person can carry several jobs, so each
+   * stretch of messages says which one it belongs to.
+   */
   const grouped = useMemo(() => {
+    const ticketById = new Map(tickets.map((t) => [String(t.requestId), t]));
     const out = [];
     let lastDay = null;
+    let lastTicket = null;
+
     for (const m of messages) {
       const d = dayLabel(m.createdAt);
       if (d !== lastDay) {
         out.push({ type: 'day', key: `day-${m._id}`, label: d });
         lastDay = d;
       }
+
+      const ticketId = String(m.requestId);
+      if (tickets.length > 1 && ticketId !== lastTicket) {
+        const t = ticketById.get(ticketId);
+        if (t) {
+          out.push({
+            type: 'ticket',
+            key: `ticket-${m._id}`,
+            label: `${t.ticketCode} · ${t.nodeId} ${t.locomotiveName} · ${
+              config?.parameterRegister?.[t.subsystem]?.label || t.subsystem
+            }`,
+            isClosed: t.isClosed,
+          });
+        }
+        lastTicket = ticketId;
+      }
+
       out.push({ type: 'msg', key: m._id, msg: m });
     }
     return out;
-  }, [messages]);
+  }, [messages, tickets, config]);
 
   return (
     <div className="chat-page">
@@ -631,7 +665,6 @@ export default function ChatPanel({ user, config, initialRequestId = null, chatS
                     </span>
                     <span className="chat-thread-sub">
                       {config?.roleLabels?.[c.counterpart?.role] || c.counterpart?.roleLabel || ''}
-                      {c.isOversight && ' · watching'}
                     </span>
                     <span className="chat-thread-preview">
                       {c.lastMessage ? (
@@ -656,7 +689,13 @@ export default function ChatPanel({ user, config, initialRequestId = null, chatS
                       )}
                     </span>
                     <span className="chat-thread-tags">
-                      <span className="chat-tag ticket mono">{c.ticketCode}</span>
+                      <span className="chat-tag ticket mono">
+                        {c.permanent
+                          ? 'Direct line'
+                          : c.ticketCount > 1
+                          ? `${c.ticketCount} tickets`
+                          : c.ticketCode}
+                      </span>
                       {c.isClosed && (
                         <span className="chat-tag closed">
                           <CheckCircle2 size={10} /> Closed
@@ -703,49 +742,75 @@ export default function ChatPanel({ user, config, initialRequestId = null, chatS
                     {counterpart?.depot ? ` · ${counterpart.depot}` : ''}
                   </div>
                 </div>
-                <div className="chat-menu-wrap" ref={menuRef}>
-                  <button
-                    type="button"
-                    className="chat-menu-btn"
-                    onClick={() => setMenuOpen((v) => !v)}
-                    aria-label="Conversation options"
-                    disabled={busyAction}
-                  >
-                    <MoreVertical size={18} />
-                  </button>
-                  {menuOpen && (
-                    <div className="chat-menu">
-                      <button type="button" onClick={handleArchive}>
-                        {active.isArchived ? (
-                          <>
-                            <ArchiveRestore size={15} /> Restore to inbox
-                          </>
-                        ) : (
-                          <>
-                            <Archive size={15} /> Archive
-                          </>
-                        )}
-                      </button>
-                      <button type="button" className="danger" onClick={handleDelete}>
-                        <Trash2 size={15} /> Delete for me
-                      </button>
-                    </div>
-                  )}
-                </div>
+                {/* The permanent Board line has no archive or clear */}
+                {!active.permanent && (
+                  <div className="chat-menu-wrap" ref={menuRef}>
+                    <button
+                      type="button"
+                      className="chat-menu-btn"
+                      onClick={() => setMenuOpen((v) => !v)}
+                      aria-label="Conversation options"
+                      disabled={busyAction}
+                    >
+                      <MoreVertical size={18} />
+                    </button>
+                    {menuOpen && (
+                      <div className="chat-menu">
+                        <button type="button" onClick={handleArchive}>
+                          {active.isArchived ? (
+                            <>
+                              <ArchiveRestore size={15} /> Restore to inbox
+                            </>
+                          ) : (
+                            <>
+                              <Archive size={15} /> Archive
+                            </>
+                          )}
+                        </button>
+                        <button type="button" className="danger" onClick={handleDelete}>
+                          <Trash2 size={15} /> Delete for me
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                )}
               </header>
 
               {/* What this conversation is actually about */}
               <div className="chat-context-line">
-                <span className="mono">{active.ticketCode}</span> · {active.nodeId}{' '}
-                {active.locomotiveName} ·{' '}
-                {config?.parameterRegister?.[active.subsystem]?.label || active.subsystem}
-                {active.isOversight
-                  ? ' · read-only oversight'
-                  : active.direction === 'UPWARD'
-                  ? ' · assigned to you'
-                  : active.direction === 'DOWNWARD'
-                  ? ' · assigned by you'
-                  : ''}
+                {active.permanent ? (
+                  <>
+                    <strong>Permanent direct line</strong> · always open
+                    {active.ticketCount > 0
+                      ? ` · ${active.ticketCount} ${
+                          active.ticketCount === 1 ? 'ticket' : 'tickets'
+                        } in this zone`
+                      : ''}
+                  </>
+                ) : active.ticketCount > 1 ? (
+                  <>
+                    <strong>{active.ticketCount} tickets</strong> with this contact
+                    {active.openTicketCount > 0 ? ` · ${active.openTicketCount} open` : ''}
+                    {postsTo ? (
+                      <>
+                        {' '}
+                        · replies go to <span className="mono">{postsTo.ticketCode}</span>{' '}
+                        ({postsTo.nodeId})
+                      </>
+                    ) : null}
+                  </>
+                ) : (
+                  <>
+                    <span className="mono">{active.ticketCode}</span> · {active.nodeId}{' '}
+                    {active.locomotiveName} ·{' '}
+                    {config?.parameterRegister?.[active.subsystem]?.label || active.subsystem}
+                    {active.direction === 'UPWARD'
+                      ? ' · assigned to you'
+                      : active.direction === 'DOWNWARD'
+                      ? ' · assigned by you'
+                      : ''}
+                  </>
+                )}
               </div>
 
               <div className="chat-messages" ref={scrollRef}>
@@ -763,6 +828,13 @@ export default function ChatPanel({ user, config, initialRequestId = null, chatS
                     item.type === 'day' ? (
                       <div key={item.key} className="chat-day-sep">
                         <span>{item.label}</span>
+                      </div>
+                    ) : item.type === 'ticket' ? (
+                      <div key={item.key} className="chat-ticket-sep">
+                        <span>
+                          {item.label}
+                          {item.isClosed ? ' · signed off' : ''}
+                        </span>
                       </div>
                     ) : item.msg.isSystem ? (
                       <div key={item.key} className="chat-system-msg">
@@ -918,8 +990,7 @@ export default function ChatPanel({ user, config, initialRequestId = null, chatS
               ) : (
                 <div className="chat-readonly-banner">
                   <Eye size={15} />
-                  Read-only. You can follow this conversation but only reply to the level directly
-                  above or below you.
+                  This conversation is not open for replies right now.
                 </div>
               )}
             </>

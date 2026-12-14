@@ -17,10 +17,24 @@ const messageAttachmentSchema = new mongoose.Schema(
 
 const ticketMessageSchema = new mongoose.Schema(
   {
+    /**
+     * The ticket this message belongs to, or null.
+     *
+     * Null is the standing Railway Board ↔ State Supervisor conversation: that
+     * one opens with the supervisor's account and never belongs to a ticket,
+     * so it is addressed by `supervisorId` instead.
+     */
     requestId: {
       type: mongoose.Schema.Types.ObjectId,
       ref: 'MaintenanceRequest',
-      required: true,
+      default: null,
+      index: true,
+    },
+    /** Whose standing Board conversation this is; set only when requestId is null. */
+    supervisorId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'User',
+      default: null,
       index: true,
     },
     channel: {
@@ -61,5 +75,6 @@ const ticketMessageSchema = new mongoose.Schema(
 );
 
 ticketMessageSchema.index({ requestId: 1, channel: 1, createdAt: 1 });
+ticketMessageSchema.index({ supervisorId: 1, channel: 1, createdAt: 1 });
 
 export const TicketMessage = mongoose.model('TicketMessage', ticketMessageSchema);

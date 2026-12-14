@@ -33,19 +33,17 @@ export const CHAT_CHANNEL_LABELS = {
  * Channel names written from the viewer's own point of view, so a tab reads
  * "Request From Railway Board" instead of an abstract "A ↔ B" pair.
  * Shape: VIEWER_ROLE -> CHANNEL -> { label, direction, counterpart }
+ *
+ * A role is only listed against the channels it may actually talk in: a
+ * conversation nobody can reply to is never shown.
  */
 export const CHAT_CHANNEL_VIEW = {
   RAILWAY_BOARD: {
     BOARD_SUPERVISOR: { label: 'State Supervisor', direction: 'DOWNWARD', counterpart: 'State Maintenance Supervisor' },
-    SUPERVISOR_AMS: { label: 'Supervisor & Depot AMS', direction: 'OVERSIGHT', counterpart: 'Supervisor and Depot AMS' },
-    AMS_ENGINEER: { label: 'Depot AMS & Engineer', direction: 'OVERSIGHT', counterpart: 'Depot AMS and Engineer' },
   },
   MAINTENANCE_SUPERVISOR: {
     BOARD_SUPERVISOR: { label: 'Railway Board', direction: 'UPWARD', counterpart: 'Railway Board' },
     SUPERVISOR_AMS: { label: 'Depot AMS', direction: 'DOWNWARD', counterpart: 'Depot Assistant Supervisor' },
-    // Read-only zone oversight: the Supervisor may follow what their depot AMS
-    // and the engineer are saying, but still cannot post across two levels.
-    AMS_ENGINEER: { label: 'AMS & Engineer', direction: 'OVERSIGHT', counterpart: 'Depot AMS and Engineer' },
   },
   ASSISTANT_SUPERVISOR: {
     SUPERVISOR_AMS: { label: 'State Supervisor', direction: 'UPWARD', counterpart: 'State Maintenance Supervisor' },
@@ -604,16 +602,26 @@ export const PARAMETER_REGISTER = {
   },
 };
 
+/**
+ * The 5 demo nodes are posted across two active zones only: 3 in Haryana
+ * (NWR) and 2 in Punjab (NR). A fault raised on a node is filed against its
+ * home state, so this posting decides which State Maintenance Supervisor is
+ * alerted — no other state's supervisor ever sees the request.
+ *
+ * Each node's nearestDepot must be a depot of its own state (see
+ * STATES_AND_DEPOTS) and one of that state's first two depots, because the
+ * seeder only staffs those with specialty engineers.
+ */
 export const INITIAL_LOCOMOTIVES = [
   {
     nodeId: 'LOCO-01',
     nodeNumber: 1,
     name: 'WAP-7 30211 (Node 1 - ESP32 Bench)',
     model: 'WAP-7 Electric (12V DC Traction Bench)',
-    state: 'Maharashtra',
-    zoneCode: 'CR',
-    currentLocation: 'Kalyan Junction Yard',
-    nearestDepot: 'Kalyan Electric Loco Shed',
+    state: 'Haryana',
+    zoneCode: 'NWR',
+    currentLocation: 'Ambala Cantt Junction Yard',
+    nearestDepot: 'Ambala Cantt Maintenance Depot',
     isPhysicalTractionNode: true,
     operationalStatus: 'ACTIVE',
   },
@@ -622,10 +630,10 @@ export const INITIAL_LOCOMOTIVES = [
     nodeNumber: 2,
     name: 'WAG-9 31405 (Node 2)',
     model: 'WAG-9H Freight Electric',
-    state: 'Maharashtra',
-    zoneCode: 'CR',
-    currentLocation: 'Bhusawal Outer Section',
-    nearestDepot: 'Bhusawal Electric Loco Shed',
+    state: 'Haryana',
+    zoneCode: 'NWR',
+    currentLocation: 'Kalka Hill Section',
+    nearestDepot: 'Kalka Loco Shed',
     isPhysicalTractionNode: false,
     operationalStatus: 'ACTIVE',
   },
@@ -634,10 +642,10 @@ export const INITIAL_LOCOMOTIVES = [
     nodeNumber: 3,
     name: 'WAP-5 30088 (Node 3)',
     model: 'WAP-5 High-Speed Passenger',
-    state: 'Gujarat',
-    zoneCode: 'WR',
-    currentLocation: 'Vadodara Freight Corridor',
-    nearestDepot: 'Vadodara Electric Loco Shed',
+    state: 'Punjab',
+    zoneCode: 'NR',
+    currentLocation: 'Ludhiana Freight Corridor',
+    nearestDepot: 'Ludhiana Electric Loco Shed',
     isPhysicalTractionNode: false,
     operationalStatus: 'ACTIVE',
   },
@@ -646,10 +654,10 @@ export const INITIAL_LOCOMOTIVES = [
     nodeNumber: 4,
     name: 'WAG-12B 60042 (Node 4)',
     model: 'WAG-12B Twin-Section Electric',
-    state: 'Uttar Pradesh',
-    zoneCode: 'NCR',
-    currentLocation: 'Kanpur Central Yard',
-    nearestDepot: 'Kanpur Electric Loco Shed',
+    state: 'Punjab',
+    zoneCode: 'NR',
+    currentLocation: 'Amritsar Goods Yard',
+    nearestDepot: 'Amritsar Maintenance Workshop',
     isPhysicalTractionNode: false,
     operationalStatus: 'ACTIVE',
   },
@@ -658,11 +666,29 @@ export const INITIAL_LOCOMOTIVES = [
     nodeNumber: 5,
     name: 'WAP-7 37119 (Node 5)',
     model: 'WAP-7 Passenger Electric',
-    state: 'West Bengal',
-    zoneCode: 'ER',
-    currentLocation: 'Howrah Coaching Yard',
-    nearestDepot: 'Howrah Electric Loco Shed',
+    state: 'Haryana',
+    zoneCode: 'NWR',
+    currentLocation: 'Panipat Junction Yard',
+    nearestDepot: 'Ambala Cantt Maintenance Depot',
     isPhysicalTractionNode: false,
     operationalStatus: 'ACTIVE',
   },
 ];
+
+/**
+ * The states the fleet is actually posted to, with the depots it is homed at,
+ * in fleet order. Derived from INITIAL_LOCOMOTIVES so that moving a node to a
+ * new state carries the rest of the product with it — the login screen's demo
+ * accounts included — instead of leaving hard-coded state names behind.
+ */
+export const FLEET_POSTINGS = (() => {
+  const byState = new Map();
+  for (const loco of INITIAL_LOCOMOTIVES) {
+    if (!byState.has(loco.state)) {
+      byState.set(loco.state, { state: loco.state, zoneCode: loco.zoneCode, depots: [] });
+    }
+    const posting = byState.get(loco.state);
+    if (!posting.depots.includes(loco.nearestDepot)) posting.depots.push(loco.nearestDepot);
+  }
+  return [...byState.values()];
+})();

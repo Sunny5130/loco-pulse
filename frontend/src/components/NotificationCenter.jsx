@@ -15,6 +15,23 @@ import {
 /**
  * Generates a role-targeted notification when a maintenance request is created or changes status.
  * Returns null if the event is outside the user's jurisdiction or irrelevant to their role.
+ *
+ * Each role is told only about the handoff that lands work on their own desk —
+ * nobody is copied on a step they neither caused nor have to act on:
+ *
+ *   Railway Board      — scheduling only: a train cleared for scheduling
+ *                        (SUPERVISOR_ACCEPTED) and one sent to IRCTC (SCHEDULED).
+ *                        Never on fault detection or depot repair traffic.
+ *   State Supervisor   — a fault raised in their own state (DETECTED) and a
+ *                        repair sent up by their depot AMS (AMS_APPROVED).
+ *   Depot AMS          — a request dispatched to their depot (ASSIGNED_TO_AMS)
+ *                        and a repair handed back by the engineer
+ *                        (REPAIR_COMPLETED).
+ *   Engineer           — a repair assigned to them personally
+ *                        (ASSIGNED_TO_ENGINEER).
+ *
+ * RESERVED_BY_SUPERVISOR and IN_REPAIR notify nobody: each is the actor's own
+ * step and moves no work to another desk.
  */
 export function buildRoleNotification(ticket, user, isNew = false) {
   if (!ticket || !user) return null;
@@ -23,15 +40,13 @@ export function buildRoleNotification(ticket, user, isNew = false) {
   const assignedEngId = ticket.engineerId?._id || ticket.engineerId?.id || ticket.engineerId;
   const ticketLabel = `${ticket.ticketCode} (${ticket.nodeId})`;
   const subLabel = (ticket.subsystem || '').replace(/_/g, ' ');
+  const isAssignedToMe = assignedEngId && String(assignedEngId) === String(userId);
 
-  // Jurisdiction filter
+  // Jurisdiction filter: a Supervisor only hears about their own state, an AMS
+  // only about their own depot, and an Engineer only about their own jobs.
   if (role === 'MAINTENANCE_SUPERVISOR' && ticket.state !== state) return null;
   if (role === 'ASSISTANT_SUPERVISOR' && ticket.workshopDepot !== depot) return null;
-  if (role === 'MAINTENANCE_ENGINEER') {
-    const isMine = assignedEngId && String(assignedEngId) === String(userId);
-    const sameDepotSpec = ticket.workshopDepot === depot && ticket.requiredSpecialty === user.specialty;
-    if (!isMine && !sameDepotSpec) return null;
-  }
+  if (role === 'MAINTENANCE_ENGINEER' && !isAssignedToMe) return null;
 
   let title = '';
   let message = '';
@@ -39,133 +54,73 @@ export function buildRoleNotification(ticket, user, isNew = false) {
   let targetTab = 'workflow';
 
   switch (ticket.status) {
+    // A fault is raised: only the State Supervisor who owns that state acts on
+    // it. The Board, the depots and the engineers are not told.
     case 'DETECTED': {
-      if (role === 'MAINTENANCE_SUPERVISOR') {
-        title = `New Fault Alert — ${ticketLabel}`;
-        message = `${ticket.severity} issue on ${subLabel} at ${ticket.trainLocation}. Reserve and dispatch to a depot AMS.`;
-        tone = ticket.severity === 'CRITICAL' ? 'CRITICAL' : 'ACTION';
-      } else if (role === 'RAILWAY_BOARD') {
-        title = `Fault Detected (${ticket.state}) — ${ticketLabel}`;
-        message = `${ticket.severity} ${subLabel} fault detected on ${ticket.locomotiveName}. Routed to ${ticket.state} Supervisor.`;
-        tone = ticket.severity === 'CRITICAL' ? 'CRITICAL' : 'INFO';
-      } else if (role === 'ASSISTANT_SUPERVISOR' || role === 'MAINTENANCE_ENGINEER') {
-        title = `Incoming Alert Near Depot — ${ticketLabel}`;
-        message = `${ticket.severity} ${subLabel} alert on ${ticket.locomotiveName}. Awaiting Supervisor dispatch.`;
-        tone = 'INFO';
-      }
+      if (role !== 'MAINTENANCE_SUPERVISOR') return null;
+      title = `New Fault Alert — ${ticketLabel}`;
+      message = `${ticket.severity} issue on ${subLabel} at ${ticket.trainLocation}. Reserve and dispatch to a depot AMS.`;
+      tone = ticket.severity === 'CRITICAL' ? 'CRITICAL' : 'ACTION';
       break;
     }
 
-    case 'RESERVED_BY_SUPERVISOR': {
-      if (role === 'RAILWAY_BOARD' || role === 'MAINTENANCE_SUPERVISOR') {
-        title = `Request Reserved — ${ticketLabel}`;
-        message = `${ticket.state} Supervisor reserved ${ticketLabel} for workshop dispatch.`;
-        tone = 'INFO';
-      }
-      break;
-    }
-
+    // The Supervisor dispatched the request to a depot: that depot's AMS acts.
     case 'ASSIGNED_TO_AMS': {
-      if (role === 'ASSISTANT_SUPERVISOR') {
-        title = `Action Required: Train Dispatched to Your Depot`;
-        message = `${ticketLabel} (${subLabel}) sent to ${ticket.workshopDepot}. Assign a specialty Maintenance Engineer.`;
-        tone = 'ACTION';
-      } else if (role === 'MAINTENANCE_SUPERVISOR' || role === 'RAILWAY_BOARD') {
-        title = `Passed to Depot AMS — ${ticketLabel}`;
-        message = `Dispatched to ${ticket.assistantSupervisorId?.name || 'Depot AMS'} at ${ticket.workshopDepot}.`;
-        tone = 'INFO';
-      } else if (role === 'MAINTENANCE_ENGINEER') {
-        title = `Incoming Depot Work — ${ticketLabel}`;
-        message = `${ticketLabel} arrived at ${ticket.workshopDepot} needing ${ticket.requiredSpecialty?.replace(/_/g, ' ')}.`;
-        tone = 'INFO';
-      }
+      if (role !== 'ASSISTANT_SUPERVISOR') return null;
+      title = 'Action Required: Train Dispatched to Your Depot';
+      message = `${ticketLabel} (${subLabel}) sent to ${ticket.workshopDepot}. Assign a specialty Maintenance Engineer.`;
+      tone = 'ACTION';
       break;
     }
 
+    // The AMS assigned the repair: only the engineer it was given to acts.
     case 'ASSIGNED_TO_ENGINEER': {
-      if (role === 'MAINTENANCE_ENGINEER') {
-        if (assignedEngId && String(assignedEngId) === String(userId)) {
-          title = `New Repair Assigned to You — ${ticketLabel}`;
-          message = `AMS assigned ${ticket.locomotiveName} (${subLabel}) to you. Start repair work now.`;
-          tone = 'ACTION';
-        }
-      } else if (role === 'ASSISTANT_SUPERVISOR' || role === 'MAINTENANCE_SUPERVISOR' || role === 'RAILWAY_BOARD') {
-        title = `Engineer Assigned — ${ticketLabel}`;
-        message = `${ticket.engineerId?.name || 'Specialty Engineer'} assigned to repair ${subLabel} at ${ticket.workshopDepot}.`;
-        tone = 'INFO';
-      }
+      if (role !== 'MAINTENANCE_ENGINEER') return null;
+      title = `New Repair Assigned to You — ${ticketLabel}`;
+      message = `AMS assigned ${ticket.locomotiveName} (${subLabel}) to you. Start repair work now.`;
+      tone = 'ACTION';
+      targetTab = 'repairs';
       break;
     }
 
-    case 'IN_REPAIR': {
-      if (role === 'ASSISTANT_SUPERVISOR' || role === 'MAINTENANCE_SUPERVISOR' || role === 'RAILWAY_BOARD') {
-        title = `Repair Started — ${ticketLabel}`;
-        message = `${ticket.engineerId?.name || 'Engineer'} started repair on ${ticket.locomotiveName} (${subLabel}).`;
-        tone = 'INFO';
-      } else if (role === 'MAINTENANCE_ENGINEER' && !isNew) {
-        title = `Repair Active / Returned — ${ticketLabel}`;
-        message = `Status updated to In Repair for ${ticket.locomotiveName}.`;
-        tone = 'ACTION';
-      }
-      break;
-    }
-
+    // The engineer finished and sent the job back up: their AMS reviews it.
     case 'REPAIR_COMPLETED': {
-      if (role === 'ASSISTANT_SUPERVISOR') {
-        title = `Action Required: Repair Completed — ${ticketLabel}`;
-        message = `${ticket.engineerId?.name || 'Engineer'} submitted repair report. Review and approve to forward to Supervisor.`;
-        tone = 'ACTION';
-      } else if (role === 'MAINTENANCE_SUPERVISOR' || role === 'RAILWAY_BOARD') {
-        title = `Repair Logged by Engineer — ${ticketLabel}`;
-        message = `${ticket.locomotiveName} repair completed; awaiting AMS approval at ${ticket.workshopDepot}.`;
-        tone = 'INFO';
-      } else if (role === 'MAINTENANCE_ENGINEER') {
-        title = `Repair Submitted to AMS — ${ticketLabel}`;
-        message = `Your repair report for ${ticket.locomotiveName} was sent to Assistant Maintenance Supervisor.`;
-        tone = 'SUCCESS';
-      }
+      if (role !== 'ASSISTANT_SUPERVISOR') return null;
+      title = `Action Required: Repair Completed — ${ticketLabel}`;
+      message = `${ticket.engineerId?.name || 'Engineer'} submitted repair report. Review and approve to forward to Supervisor.`;
+      tone = 'ACTION';
       break;
     }
 
+    // The AMS signed off and sent it up for approval: the State Supervisor acts.
     case 'AMS_APPROVED': {
-      if (role === 'MAINTENANCE_SUPERVISOR') {
-        title = `Action Required: AMS Approved — ${ticketLabel}`;
-        message = `${ticket.workshopDepot} AMS approved repair. Verify and accept to forward to Railway Board.`;
-        tone = 'ACTION';
-      } else if (role === 'RAILWAY_BOARD') {
-        title = `AMS Approved Repair — ${ticketLabel}`;
-        message = `${ticket.workshopDepot} cleared ${ticket.locomotiveName}; awaiting ${ticket.state} Supervisor acceptance.`;
-        tone = 'INFO';
-      } else if (role === 'ASSISTANT_SUPERVISOR' || role === 'MAINTENANCE_ENGINEER') {
-        title = `Forwarded to State Supervisor — ${ticketLabel}`;
-        message = `AMS approved ${ticket.locomotiveName} repair and escalated to ${ticket.state} Supervisor.`;
-        tone = 'SUCCESS';
-      }
+      if (role !== 'MAINTENANCE_SUPERVISOR') return null;
+      title = `Action Required: AMS Approved — ${ticketLabel}`;
+      message = `${ticket.workshopDepot} AMS approved repair. Verify and accept to forward to Railway Board.`;
+      tone = 'ACTION';
       break;
     }
 
+    // Scheduling work — the Railway Board's only notifications.
     case 'SUPERVISOR_ACCEPTED': {
-      if (role === 'RAILWAY_BOARD') {
-        title = `Maintenance Completed — Send to IRCTC (${ticketLabel})`;
-        message = `${ticket.state} Supervisor accepted ${ticket.locomotiveName}. Forward to IRCTC Scheduling Team!`;
-        tone = 'ACTION';
-        targetTab = 'schedules';
-      } else {
-        title = `Passed to Railway Board — ${ticketLabel}`;
-        message = `${ticket.state} Supervisor accepted repair and forwarded ${ticket.locomotiveName} for IRCTC scheduling.`;
-        tone = 'SUCCESS';
-      }
+      if (role !== 'RAILWAY_BOARD') return null;
+      title = `Ready for Scheduling — ${ticketLabel}`;
+      message = `${ticket.state} Supervisor accepted ${ticket.locomotiveName}. Forward to IRCTC Scheduling Team!`;
+      tone = 'ACTION';
+      targetTab = 'schedules';
       break;
     }
 
     case 'SCHEDULED': {
+      if (role !== 'RAILWAY_BOARD') return null;
       title = `Sent to IRCTC Team — ${ticketLabel}`;
-      message = `Railway Board forwarded ${ticket.locomotiveName} to IRCTC Team for scheduling.`;
+      message = `${ticket.locomotiveName} forwarded to the IRCTC Team for scheduling.`;
       tone = 'SUCCESS';
-      targetTab = role === 'RAILWAY_BOARD' ? 'schedules' : 'workflow';
+      targetTab = 'schedules';
       break;
     }
 
+    // RESERVED_BY_SUPERVISOR and IN_REPAIR are the actor's own step: no alert.
     default:
       return null;
   }

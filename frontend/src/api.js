@@ -108,8 +108,15 @@ export const api = {
     request('/auth/change-password', { method: 'POST', body: JSON.stringify(body) }),
 
   getLocomotives: () => request('/telemetry/locomotives'),
-  getTelemetryHistory: (nodeId, subsystem, limit = 30) =>
-    request(`/telemetry/history/${nodeId}?subsystem=${subsystem || ''}&limit=${limit}`),
+  getTelemetryHistory: (nodeId, subsystem, limit = 30, range = 'live') =>
+    request(
+      `/telemetry/history/${nodeId}?${new URLSearchParams({
+        subsystem: subsystem || '',
+        limit: String(limit),
+        range: range || 'live',
+      }).toString()}`
+    ),
+  getHistoryRanges: () => request('/telemetry/history-ranges'),
   downloadTelemetryExport: ({ nodeId, subsystem, days = 10, format = 'pdf' }) =>
     downloadFile(
       `/telemetry/export/${nodeId}?${new URLSearchParams({
@@ -154,6 +161,25 @@ export const api = {
     }),
   deleteChatThread: (requestId, channel) =>
     request(`/chat/${requestId}?channel=${encodeURIComponent(channel)}`, { method: 'DELETE' }),
+
+  // A conversation belongs to a person, not a ticket: these act on everything
+  // exchanged with that person in one channel.
+  getConversation: (channel, peer) =>
+    request(`/chat/conversation/messages?${new URLSearchParams({ channel, peer }).toString()}`),
+  sendConversationMessage: (channel, peer, body) =>
+    request('/chat/conversation/messages', {
+      method: 'POST',
+      body: JSON.stringify({ channel, peer, ...body }),
+    }),
+  archiveConversation: (channel, peer, archived) =>
+    request('/chat/conversation/archive', {
+      method: 'POST',
+      body: JSON.stringify({ channel, peer, archived }),
+    }),
+  clearConversation: (channel, peer) =>
+    request(`/chat/conversation?${new URLSearchParams({ channel, peer }).toString()}`, {
+      method: 'DELETE',
+    }),
 
   getSchedules: () => request('/schedules'),
   createSchedule: (body) => request('/schedules', { method: 'POST', body: JSON.stringify(body) }),

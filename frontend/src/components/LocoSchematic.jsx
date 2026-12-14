@@ -1,5 +1,6 @@
 import { ArrowRight } from 'lucide-react';
 import LocoArt from './LocoArt';
+import { locoPostingLabel } from '../lib/fleet';
 
 const SUBSYSTEM_SLOTS = [
   { key: 'traction_motor', short: 'Traction Motor', pos: 'top-left' },
@@ -31,7 +32,7 @@ export default function LocoSchematic({ loco, config, onInspect, compact = false
             Loco Diagnostics — {loco.name || loco.nodeId}
           </div>
           <div className="loco-schematic-sub">
-            {loco.nodeId} · {loco.currentLocation || loco.nearestDepot}
+            {loco.nodeId} · {locoPostingLabel(loco) || loco.currentLocation || loco.nearestDepot}
           </div>
         </div>
         {onInspect && (

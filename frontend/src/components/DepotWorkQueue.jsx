@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { api } from '../api';
-import { cleanFaultSummary } from '../lib/faultText';
+import { cleanFaultSummary, formatDetectedAt } from '../lib/faultText';
 import {
   CheckCircle2,
   ClipboardCheck,
@@ -189,6 +189,11 @@ export default function DepotWorkQueue({ user, config, requests, onRefresh, onOp
                       {config?.parameterRegister?.[ticket.subsystem]?.label || ticket.subsystem} •{' '}
                       {ticket.workshopDepot}
                     </div>
+                    {formatDetectedAt(ticket) && (
+                      <div style={{ fontSize: '0.78rem', color: 'var(--muted)', marginTop: 2 }}>
+                        Fault Detected: <strong>{formatDetectedAt(ticket)}</strong>
+                      </div>
+                    )}
                   </div>
 
                   <button

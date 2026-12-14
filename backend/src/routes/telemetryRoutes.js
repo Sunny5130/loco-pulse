@@ -30,6 +30,11 @@ import {
   exportFilename,
   queryTelemetryWindow,
 } from '../services/telemetryExportService.js';
+import {
+  listHistoryRanges,
+  queryHistoryRange,
+  resolveRange,
+} from '../services/telemetryHistoryService.js';
 import { PARAMETER_REGISTER } from '../config/constants.js';
 
 const router = express.Router();
@@ -109,19 +114,62 @@ router.get('/locomotives', requireAuth, async (req, res) => {
 });
 
 /**
+ * The time ranges the dashboard trend charts can be switched to.
+ */
+router.get('/history-ranges', requireAuth, (_req, res) => {
+  res.json({ ranges: listHistoryRanges() });
+});
+
+/**
  * Get recent telemetry time-series for a locomotive (optionally filtered by subsystem).
+ *
+ * `range=live` (default) returns the newest readings straight off the feed.
+ * Any other range (today, 24h, 3d, 7d) is read back from the stored archive and
+ * averaged into chart-sized time buckets.
  */
 router.get('/history/:nodeId', requireAuth, async (req, res) => {
   try {
     const { nodeId } = req.params;
-    const { subsystem, limit = 40 } = req.query;
+    const { subsystem, limit = 40, range } = req.query;
+
+    const resolved = resolveRange(range);
+    if (range && !resolved.live) {
+      // Readings of one subsystem are averaged per time bucket, so a historical
+      // range is always read one subsystem at a time.
+      if (!subsystem || !PARAMETER_REGISTER[subsystem]) {
+        return res.status(400).json({
+          error: `A known subsystem is required for range=${resolved.key}.`,
+        });
+      }
+
+      // Pull the newest AWS windows into the archive first, so a historical
+      // range always ends at the latest reading the cloud has.
+      if (isAwsCloudEnabled()) {
+        await backfillAwsHistory(nodeId, subsystem, 60).catch(() => {});
+      }
+
+      const { readings, meta } = await queryHistoryRange({
+        nodeId,
+        subsystem,
+        range: resolved.key,
+      });
+      return res.json({
+        readings,
+        meta,
+        source: isAwsCloudEnabled() ? 'ARCHIVE_AWS_CLOUD' : 'ARCHIVE_MONGODB',
+      });
+    }
 
     if (isAwsCloudEnabled()) {
       if (!subsystem) {
-        return res.json({ readings: [], source: 'AWS_CLOUD' });
+        return res.json({ readings: [], meta: { range: 'live' }, source: 'AWS_CLOUD' });
       }
       const awsReadings = await fetchAwsHistory(nodeId, subsystem, limit);
-      return res.json({ readings: awsReadings, source: 'AWS_CLOUD' });
+      return res.json({
+        readings: awsReadings,
+        meta: { range: 'live', rangeLabel: 'Live (latest readings)', pointCount: awsReadings.length, sampled: false },
+        source: 'AWS_CLOUD',
+      });
     }
 
     const filter = { nodeId: nodeId.toUpperCase() };
@@ -132,7 +180,12 @@ router.get('/history/:nodeId', requireAuth, async (req, res) => {
       .limit(Math.min(Number(limit) || 40, 200))
       .lean();
 
-    res.json({ readings: readings.reverse(), source: 'MONGODB' });
+    const ordered = readings.reverse();
+    res.json({
+      readings: ordered,
+      meta: { range: 'live', rangeLabel: 'Live (latest readings)', pointCount: ordered.length, sampled: false },
+      source: 'MONGODB',
+    });
   } catch (err) {
     res.status(err.status || 502).json({ error: err.message });
   }

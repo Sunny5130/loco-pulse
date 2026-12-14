@@ -35,12 +35,17 @@ const OVERVIEW_TAB_LABELS = {
   MAINTENANCE_ENGINEER: 'My Workbench',
 };
 
+/**
+ * On login, a handoff that is still sitting on this user's desk is surfaced as
+ * an unread notification. The statuses here mirror buildRoleNotification's
+ * matrix exactly: each role is reminded only of work waiting on them.
+ */
 function isPendingForRole(ticket, user) {
   if (!ticket || !user) return false;
   if (user.role === 'MAINTENANCE_SUPERVISOR') {
     return (
       ticket.state === user.state &&
-      ['DETECTED', 'RESERVED_BY_SUPERVISOR', 'AMS_APPROVED'].includes(ticket.status)
+      ['DETECTED', 'AMS_APPROVED'].includes(ticket.status)
     );
   }
   if (user.role === 'ASSISTANT_SUPERVISOR') {
@@ -53,10 +58,11 @@ function isPendingForRole(ticket, user) {
     const assignedId = ticket.engineerId?._id || ticket.engineerId?.id || ticket.engineerId;
     return (
       String(assignedId) === String(user.id) &&
-      ['ASSIGNED_TO_ENGINEER', 'IN_REPAIR'].includes(ticket.status)
+      ticket.status === 'ASSIGNED_TO_ENGINEER'
     );
   }
   if (user.role === 'RAILWAY_BOARD') {
+    // Scheduling only: a train cleared and waiting to be sent to IRCTC.
     return ticket.status === 'SUPERVISOR_ACCEPTED';
   }
   return false;
@@ -185,14 +191,17 @@ export default function App() {
       setSchedules(schedRes.schedules || []);
       if (analyticsRes) setAnalytics(analyticsRes);
 
-      // Unread badge for the Chat tab
-      try {
-        const chatRes = await api.getChatThreads();
-        setChatUnread(
-          (chatRes.threads || []).reduce((sum, t) => sum + (t.unreadCount || 0), 0)
-        );
-      } catch {
-        // Non-fatal: badge just stays at its last value
+      // Unread badge for the Chat tab. The Railway Board has no Messages page,
+      // so there is nothing to count for it.
+      if (user.role !== 'RAILWAY_BOARD') {
+        try {
+          const chatRes = await api.getChatThreads();
+          setChatUnread(
+            (chatRes.threads || []).reduce((sum, t) => sum + (t.unreadCount || 0), 0)
+          );
+        } catch {
+          // Non-fatal: badge just stays at its last value
+        }
       }
     } catch {
       // Handled on next poll or auth reset
@@ -363,6 +372,9 @@ export default function App() {
   // zone-wide telemetry console, so the fleet diagnostics tab is hidden for them.
   const canViewFleetTab = user.role !== 'MAINTENANCE_SUPERVISOR';
   const canViewSchedulingTab = user.role === 'RAILWAY_BOARD';
+  // Railway Board Management does not take part in ticket conversations — it
+  // reads the request trail and schedules trains — so it gets no Messages page.
+  const canViewChatTab = user.role !== 'RAILWAY_BOARD';
   // The tracking & dispatch console follows the request through the hierarchy:
   // Board and State Supervisor watch it end to end, and the Depot AMS tracks the
   // requests sent to their depot (assign an engineer, then forward the finished
@@ -433,6 +445,7 @@ export default function App() {
     (!canViewFleetTab && activeTab === 'telemetry') ||
     (!canViewSchedulingTab && activeTab === 'schedules') ||
     (!canViewRepairsTab && activeTab === 'repairs') ||
+    (!canViewChatTab && activeTab === 'chat') ||
     (!canViewTrackingTab && activeTab === 'workflow')
       ? 'overview'
       : activeTab;
@@ -491,17 +504,19 @@ export default function App() {
             </button>
           )}
 
-          <button
-            type="button"
-            className={`nav-tab ${effectiveTab === 'chat' ? 'active' : ''}`}
-            onClick={() => {
-              setChatTarget(null);
-              setActiveTab('chat');
-            }}
-          >
-            <MessagesSquare size={15} /> Messages
-            {chatUnread > 0 && <span className="badge-count">{chatUnread}</span>}
-          </button>
+          {canViewChatTab && (
+            <button
+              type="button"
+              className={`nav-tab ${effectiveTab === 'chat' ? 'active' : ''}`}
+              onClick={() => {
+                setChatTarget(null);
+                setActiveTab('chat');
+              }}
+            >
+              <MessagesSquare size={15} /> Messages
+              {chatUnread > 0 && <span className="badge-count">{chatUnread}</span>}
+            </button>
+          )}
           {canViewSchedulingTab && (
             <button
               type="button"
@@ -644,7 +659,7 @@ export default function App() {
           />
         )}
 
-        {effectiveTab === 'chat' && (
+        {effectiveTab === 'chat' && canViewChatTab && (
           <ChatPanel
             user={user}
             config={config}

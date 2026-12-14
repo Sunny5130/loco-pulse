@@ -1,19 +1,28 @@
 import { useEffect, useState } from 'react';
 import { api } from '../api';
 import AreaSparkline from './AreaSparkline';
+import ReadingsLogTable from './ReadingsLogTable';
+import TelemetryTrendChart from './TelemetryTrendChart';
 import { resolveParamStatus } from '../lib/telemetry';
-import { AlertTriangle, ArrowRight, CheckCircle2, Wrench } from 'lucide-react';
+import { useTelemetryRange } from '../lib/useTelemetryRange';
+import { Activity, AlertTriangle, ArrowRight, CheckCircle2, LineChart, Wrench } from 'lucide-react';
 
 /**
- * Live sensor gauges for ONE subsystem of one locomotive.
- * Sits under the loco schematic: clicking a subsystem on the schematic swaps
- * the gauges shown here, without leaving the page.
+ * Live sensor gauges, trend chart and reading log for ONE subsystem of one
+ * locomotive. Sits under the loco schematic: clicking a subsystem on the
+ * schematic swaps everything shown here, without leaving the page.
  */
 export default function SubsystemGaugePanel({ loco, subsystem, config, onOpenStream }) {
   const spec = config?.parameterRegister?.[subsystem];
   const subState = loco?.subsystems?.[subsystem] || {};
   const latestValues = subState.latestValues || {};
   const [history, setHistory] = useState([]);
+
+  const { range, setRange, rangeOptions, rangeMeta, loading, error, chartHistory } = useTelemetryRange(
+    loco?.nodeId,
+    subsystem,
+    history
+  );
 
   useEffect(() => {
     let cancelled = false;
@@ -134,6 +143,61 @@ export default function SubsystemGaugePanel({ loco, subsystem, config, onOpenStr
             </div>
           );
         })}
+      </div>
+
+      {/* Combined trend chart for the subsystem picked on the schematic */}
+      <div style={{ marginTop: 18 }}>
+        <div
+          style={{
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            gap: 10,
+            flexWrap: 'wrap',
+            marginBottom: 10,
+          }}
+        >
+          <div style={{ fontWeight: 700, fontSize: '0.92rem', color: 'var(--navy)', display: 'flex', alignItems: 'center', gap: 7 }}>
+            <LineChart size={15} /> {spec.label} Combined Sensor Trend
+          </div>
+          <span style={{ fontSize: '0.76rem', color: 'var(--muted)' }}>
+            {range === 'live'
+              ? `Last ${history.length} readings`
+              : rangeOptions.find((o) => o.key === range)?.label || range}
+          </span>
+        </div>
+
+        <TelemetryTrendChart
+          parameters={spec.parameters}
+          history={chartHistory}
+          subsystemLabel={spec.label}
+          range={range}
+          rangeOptions={rangeOptions}
+          onRangeChange={setRange}
+          rangeMeta={rangeMeta}
+          loading={loading}
+          error={error}
+        />
+      </div>
+
+      {/* Reading log for the same subsystem and the same time range */}
+      <div style={{ marginTop: 18 }}>
+        <div style={{ fontWeight: 700, fontSize: '0.92rem', color: 'var(--navy)', display: 'flex', alignItems: 'center', gap: 7, marginBottom: 10 }}>
+          <Activity size={15} /> {range === 'live' ? 'Live' : 'Recorded'} {spec.label} Readings
+        </div>
+
+        {chartHistory.length === 0 ? (
+          <div style={{ padding: 16, borderRadius: 9, background: '#f8fafc', color: 'var(--muted)', fontSize: '0.83rem' }}>
+            {loading ? 'Loading readings…' : 'No readings for this window yet.'}
+          </div>
+        ) : (
+          <ReadingsLogTable
+            readings={chartHistory}
+            parameters={spec.parameters}
+            rows={6}
+            showDate={range !== 'live'}
+          />
+        )}
       </div>
     </div>
   );

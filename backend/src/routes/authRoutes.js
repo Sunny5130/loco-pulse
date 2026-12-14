@@ -8,6 +8,7 @@ import {
 } from '../config/constants.js';
 import { User } from '../models/User.js';
 import { requireAuth } from '../middleware/auth.js';
+import { ensureBoardConversation } from '../services/chatService.js';
 import {
   destroyChatAttachment,
   fetchChatAttachmentBuffer,
@@ -126,6 +127,10 @@ router.post('/signup', async (req, res) => {
       assistantSupervisorId,
       employeeId: employeeId ? employeeId.trim() : '',
     });
+
+    // A new State Supervisor gets their permanent line to the Railway Board
+    // straight away, before any ticket exists.
+    await ensureBoardConversation(user).catch(() => {});
 
     const token = signToken(user);
     return res.status(201).json({

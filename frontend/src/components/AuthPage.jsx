@@ -113,25 +113,43 @@ export default function AuthPage({ config, bootError, onAuthSuccess }) {
     }
   }
 
-  // Highlight one representative account per role/tier for easy 1-click workflow testing
+  // One representative account per tier, for the states the fleet is actually
+  // posted to (config.fleetPostings), so this list follows the trains instead
+  // of naming states by hand. Only seeded accounts are offered: they are the
+  // ones this panel's shared password opens. An account somebody registered
+  // themselves holds its own password, so one-click login would just fail.
+  const isSeededDemoAccount = (u) => Boolean(u?.email?.endsWith('@locopulse.in'));
+  const findAccount = (predicate) => demoAccounts.find((u) => isSeededDemoAccount(u) && predicate(u));
+
   const featuredAccounts = [
-    demoAccounts.find((u) => u.role === 'RAILWAY_BOARD'),
-    demoAccounts.find((u) => u.role === 'MAINTENANCE_SUPERVISOR' && u.state === 'Maharashtra'),
-    demoAccounts.find((u) => u.role === 'ASSISTANT_SUPERVISOR' && u.depot === 'Kalyan Electric Loco Shed'),
-    demoAccounts.find(
-      (u) =>
-        u.role === 'MAINTENANCE_ENGINEER' &&
-        u.depot === 'Kalyan Electric Loco Shed' &&
-        u.specialty === 'TRACTION_MOTOR'
-    ),
-    demoAccounts.find(
-      (u) =>
-        u.role === 'MAINTENANCE_ENGINEER' &&
-        u.depot === 'Kalyan Electric Loco Shed' &&
-        u.specialty === 'GEARBOX'
-    ),
-    demoAccounts.find((u) => u.role === 'MAINTENANCE_SUPERVISOR' && u.state === 'Gujarat'),
-    demoAccounts.find((u) => u.role === 'ASSISTANT_SUPERVISOR' && u.state === 'Gujarat'),
+    findAccount((u) => u.role === 'RAILWAY_BOARD'),
+    ...(config?.fleetPostings || []).flatMap((posting, postingIdx) => {
+      const supervisor = findAccount(
+        (u) => u.role === 'MAINTENANCE_SUPERVISOR' && u.state === posting.state
+      );
+      // The first depot of this posting that has a seeded AMS to sign in as.
+      const depot = (posting.depots || []).find((d) =>
+        demoAccounts.some(
+          (u) => isSeededDemoAccount(u) && u.role === 'ASSISTANT_SUPERVISOR' && u.depot === d
+        )
+      );
+      const ams = depot
+        ? findAccount((u) => u.role === 'ASSISTANT_SUPERVISOR' && u.depot === depot)
+        : null;
+      // Two engineers, from the lead posting only, to keep the list short.
+      const engineers =
+        postingIdx === 0 && depot
+          ? ['TRACTION_MOTOR', 'GEARBOX'].map((specialty) =>
+              findAccount(
+                (u) =>
+                  u.role === 'MAINTENANCE_ENGINEER' &&
+                  u.depot === depot &&
+                  u.specialty === specialty
+              )
+            )
+          : [];
+      return [supervisor, ams, ...engineers];
+    }),
   ].filter(Boolean);
 
   return (
