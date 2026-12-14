@@ -245,17 +245,11 @@ export default function BoardCommandCenter({
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
-      {/* Hero Header */}
-      <div className="role-hero role-RAILWAY_BOARD animate-in">
-        <div>
-          <div style={{ fontSize: '0.74rem', textTransform: 'uppercase', letterSpacing: '0.08em', opacity: 0.85 }}>
-            National Command Center • Single-Man Railway Board
-          </div>
-          <h2 className="role-hero-title">Welcome, {user.name}</h2>
-          <div className="role-hero-sub">
-            Live view of every railway zone.
-          </div>
-        </div>
+      {/* One-line page headline */}
+      <div className="page-headline animate-in">
+        <h2 className="page-headline-title">
+          <Train size={18} /> All India Live Locomotive Details
+        </h2>
 
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
           <button type="button" className="btn btn-outline btn-sm" onClick={() => onNavigateTab('telemetry')}>
