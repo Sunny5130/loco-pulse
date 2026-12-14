@@ -11,14 +11,20 @@ let simulateNode1TractionFallback = process.env.SIMULATE_NODE1_FALLBACK === 'tru
 // Store smoothed baseline state per node/subsystem/parameter for realistic curves
 const baselineValues = new Map();
 
+/** Narrow-range parameters (vibration in g) need more than two decimals. */
+function decimalsFor(span) {
+  return span < 5 ? 3 : 2;
+}
+
 function randomAround(min, max, prev, maxStepRatio = 0.08) {
   const span = max - min;
+  const dp = decimalsFor(span);
   if (prev === undefined || prev === null) {
-    return Number((min + span * (0.35 + Math.random() * 0.3)).toFixed(2));
+    return Number((min + span * (0.35 + Math.random() * 0.3)).toFixed(dp));
   }
   const delta = (Math.random() - 0.5) * 2 * span * maxStepRatio;
   const next = Math.min(max, Math.max(min, prev + delta));
-  return Number(next.toFixed(2));
+  return Number(next.toFixed(dp));
 }
 
 function generateNormalMetricsForSubsystem(nodeId, subsystem, dueParams) {
@@ -57,9 +63,13 @@ export function generateFaultPayload(subsystem) {
     if (param.isBinary) {
       metrics[param.key] = 1;
     } else if (param.criticalThreshold !== undefined) {
-      metrics[param.key] = Number((param.criticalThreshold * 1.08).toFixed(2));
+      metrics[param.key] = Number(
+        (param.criticalThreshold * 1.08).toFixed(decimalsFor(param.criticalThreshold))
+      );
     } else if (param.lowCriticalThreshold !== undefined) {
-      metrics[param.key] = Number((param.lowCriticalThreshold * 0.85).toFixed(2));
+      metrics[param.key] = Number(
+        (param.lowCriticalThreshold * 0.85).toFixed(decimalsFor(param.lowCriticalThreshold))
+      );
     } else {
       metrics[param.key] = param.normalRange[1];
     }

@@ -16,7 +16,11 @@ const awsHttpsAgent = new https.Agent({
   maxSockets: 6,
 });
 
-const SYNC_TTL_MS = 10000;
+// The cloud closes a window every 10s and publishes it about 11s later. Polling
+// at half that rate means a finished window is picked up within ~5s of landing,
+// which keeps the per-second replay fed instead of leaving it idle for a cycle.
+const SYNC_TTL_MS = 5000;
+const SYNC_INTERVAL_MS = 5000;
 const AWS_REQ_TIMEOUT_MS = process.env.VERCEL ? 8000 : 20000;
 const AWS_LOCO_IDS = ['LOCO-001', 'LOCO-002', 'LOCO-003', 'LOCO-004', 'LOCO-005'];
 
@@ -131,29 +135,37 @@ function awsGet(path) {
   });
 }
 
-function extractFeatureValues(features = {}, subsystemKey) {
+/**
+ * Small readings keep three decimals: traction motor vibration is reported in
+ * g and sits around 0.089, so rounding it to two would flatten the signal.
+ */
+function roundReading(value) {
+  const n = Number(value);
+  return Number(n.toFixed(Math.abs(n) < 10 ? 3 : 2));
+}
+
+function extractFeatureValues(features = {}, subsystemKey, ruleParams = {}) {
   const spec = PARAMETER_REGISTER[subsystemKey];
   const metrics = {};
   if (!spec) return metrics;
 
   for (const param of spec.parameters) {
     const f = features?.[param.key];
-    if (!f || typeof f !== 'object') continue;
-
-    if (param.isBinary) {
-      if (typeof f.sample_count === 'number' && f.sample_count > 0) {
-        metrics[param.key] = f.active_count > 0 ? 1 : 0;
-      }
-      continue;
-    }
-
-    const raw = f.mean ?? f.max ?? f.min ?? f.observed_value;
-    if (raw !== undefined && raw !== null && !Number.isNaN(Number(raw))) {
-      metrics[param.key] = Number(Number(raw).toFixed(2));
-    }
+    const rule = ruleParams?.[param.key];
+    // The value the rule engine judged — the window RMS for vibration, the
+    // window average elsewhere — is the one whose status the card shows, so
+    // it is the one the card has to display.
+    const raw = rule?.observed_value ?? f?.mean ?? f?.max ?? f?.min;
+    if (raw === undefined || raw === null || Number.isNaN(Number(raw))) continue;
+    metrics[param.key] = roundReading(raw);
   }
 
   return metrics;
+}
+
+/** The rule engine's verdict for a subsystem, sent at the root or under `telemetry`. */
+function ruleAssessmentOf(sub) {
+  return sub?.rule_assessment || sub?.telemetry?.rule_assessment || null;
 }
 
 function extractParameterStatuses(sub) {
@@ -165,7 +177,7 @@ function extractParameterStatuses(sub) {
       }
     }
   }
-  const ruleParams = sub.telemetry?.rule_assessment?.parameters;
+  const ruleParams = ruleAssessmentOf(sub)?.parameters;
   if (ruleParams && typeof ruleParams === 'object') {
     for (const [key, val] of Object.entries(ruleParams)) {
       if (val?.status) {
@@ -174,6 +186,284 @@ function extractParameterStatuses(sub) {
     }
   }
   return statuses;
+}
+
+/**
+ * The health of one subsystem as the depot should see it.
+ *
+ * AWS leaves the subsystem roll-up `status` at UNKNOWN while a correlated fault
+ * on it is still UNASSESSED — the transformer reports UNKNOWN on every
+ * locomotive even though its rule assessment and all five of its parameters
+ * read HEALTHY. The rule engine has judged the readings, so its verdict stands
+ * in whenever AWS has no roll-up of its own; a subsystem that genuinely has no
+ * readings (NO_DATA, no parameters) is the only one left UNKNOWN, and still
+ * shows as such.
+ */
+export function resolveSubsystemStatus(sub) {
+  const direct = mapAwsSeverity(sub?.status);
+  if (direct !== 'UNKNOWN') return direct;
+
+  const rule = mapAwsSeverity(ruleAssessmentOf(sub)?.status);
+  if (rule !== 'UNKNOWN') return rule;
+
+  const states = Object.values(extractParameterStatuses(sub));
+  if (states.includes('CRITICAL')) return 'CRITICAL';
+  if (states.includes('WARNING')) return 'WARNING';
+  if (states.includes('NORMAL')) return 'NORMAL';
+  return 'UNKNOWN';
+}
+
+/**
+ * The bucket AWS files a correlated-fault incident under. Such an alert is not
+ * a single out-of-range parameter: it is a named fault (GEARBOX_LUBRICATION_LOSS)
+ * backed by several readings at once, listed in `evidence`, with the real
+ * subsystem given as `primary_subsystem`.
+ */
+const CORRELATED_SUBSYSTEM = '_correlated_faults';
+
+export function isCorrelatedAlert(alert) {
+  return String(alert?.subsystem || '').toLowerCase() === CORRELATED_SUBSYSTEM;
+}
+
+/** The subsystem an alert belongs to, whether it is correlated or not. */
+export function alertSubsystem(alert) {
+  const direct = String(alert?.subsystem || '').toLowerCase();
+  if (direct && direct !== CORRELATED_SUBSYSTEM && PARAMETER_REGISTER[direct]) return direct;
+  const primary = String(alert?.primary_subsystem || '').toLowerCase();
+  return PARAMETER_REGISTER[primary] ? primary : '';
+}
+
+/**
+ * The severity a ticket should carry for this alert.
+ *
+ * A correlated incident stays ACTIVE while its evidence cools off, so
+ * `current_status` reads HEALTHY on incidents that are still open. The level
+ * the incident actually reached is `peak_severity`, which is what the depot
+ * has to act on.
+ */
+export function alertSeverity(alert) {
+  const current = mapAwsSeverity(alert?.current_status);
+  if (current === 'CRITICAL' || current === 'WARNING') return current;
+  const peak = mapAwsSeverity(alert?.peak_severity);
+  return peak === 'CRITICAL' || peak === 'WARNING' ? peak : 'NORMAL';
+}
+
+/** AWS sends plain-ASCII units ("C"); the register and the UI show "°C". */
+function displayUnit(unit) {
+  const u = String(unit || '').trim();
+  if (!u) return '';
+  if (u === 'C' || u.toLowerCase() === 'degc') return '°C';
+  return u;
+}
+
+/** The register entry for a parameter, for its label and its unit. */
+function registerParameter(subsystem, parameter) {
+  const spec = PARAMETER_REGISTER[String(subsystem || '').toLowerCase()];
+  if (!spec || !parameter) return null;
+  return spec.parameters.find((p) => p.key === parameter) || null;
+}
+
+function humanize(text) {
+  const t = String(text || '').replace(/_/g, ' ').trim().toLowerCase();
+  return t ? t.charAt(0).toUpperCase() + t.slice(1) : '';
+}
+
+/** "45.98 %", "87.83 °C", "N/A" — a reading always carries its unit. */
+function formatReading(value, unit) {
+  if (value === undefined || value === null || value === '' || Number.isNaN(Number(value))) {
+    return 'N/A';
+  }
+  // Two decimals at most, with no trailing zeros: 45.98 %, 4.5 mm/s, 60 %
+  const text = String(Number(Number(value).toFixed(2)));
+  const u = displayUnit(unit);
+  return u ? `${text} ${u}` : text;
+}
+
+/** The readings behind an alert: the evidence rows, or the alert's own value. */
+function alertReadings(alert, subsystem) {
+  const rows = Array.isArray(alert?.evidence) && alert.evidence.length > 0
+    ? alert.evidence
+    : [
+        {
+          parameter: alert?.parameter,
+          observed_value: alert?.observed_value,
+          threshold: alert?.threshold,
+          direction: alert?.direction,
+          unit: alert?.unit,
+          subsystem: alert?.subsystem,
+          status: alert?.current_status,
+        },
+      ];
+
+  return rows.filter((row) => {
+    if (!row?.parameter) return false;
+    // A correlated fault can cite a reading from a neighbouring subsystem;
+    // the ticket only carries the ones it is actually raised against.
+    const rowSub = String(row.subsystem || subsystem).toLowerCase();
+    return rowSub === CORRELATED_SUBSYSTEM || rowSub === subsystem;
+  });
+}
+
+/**
+ * One line of fault text, in the units AWS reported:
+ *   "Gearbox lubrication loss — Oil Level 45.98 % below 60 %, Vibration …"
+ */
+export function describeAlert(alert, subsystem) {
+  const readings = alertReadings(alert, subsystem);
+  const parts = readings.map((row) => {
+    const spec = registerParameter(row.subsystem || subsystem, row.parameter);
+    const unit = row.unit || spec?.unit;
+    const direction = String(row.direction || '').toLowerCase() === 'low' ? 'below' : 'above';
+    const label = spec?.label || humanize(row.parameter);
+    return `${label} ${formatReading(row.observed_value, unit)} ${direction} ${formatReading(
+      row.threshold,
+      unit
+    )}`;
+  });
+
+  const faultLabel = humanize(alert?.fault_code) || humanize(subsystem);
+  if (parts.length === 0) return `${faultLabel} (${alertSeverity(alert).toLowerCase()})`;
+  return isCorrelatedAlert(alert) ? `${faultLabel} — ${parts.join(', ')}` : parts.join(', ');
+}
+
+/** The observed values that triggered the ticket, keyed by parameter. */
+function triggerReadingsFrom(alerts, subsystem) {
+  const readings = {};
+  for (const alert of alerts) {
+    for (const row of alertReadings(alert, subsystem)) {
+      const value = Number(row.observed_value);
+      if (row.observed_value === null || row.observed_value === undefined || Number.isNaN(value)) {
+        continue;
+      }
+      readings[row.parameter] = Number(value.toFixed(2));
+    }
+  }
+  return readings;
+}
+
+/* ------------------------------------------------------------------------ *
+ * Per-second replay
+ *
+ * The cloud publishes one window every 10 seconds, but each window carries the
+ * individual samples the device took inside it: vibration, current and voltage
+ * once a second, temperature once per window. Pushing a whole window at once
+ * made every gauge jump in a single 10-second step, whatever its sampling
+ * interval. The samples are queued here instead and released one per second,
+ * so each parameter moves at the rate it is actually sampled at.
+ * ------------------------------------------------------------------------ */
+const SAMPLE_TICK_MS = 1000;
+// About two windows' worth. A sync that stalls catches up by dropping the
+// oldest samples rather than replaying minutes-old readings as if they were live.
+const MAX_PENDING_SAMPLES = 25;
+
+const sampleStreams = new Map();
+let replayTimer = null;
+
+/** The device's raw window message, carried as a JSON string. */
+function parseHistorySnapshot(telemetry) {
+  const raw = telemetry?.history_snapshot;
+  if (!raw) return null;
+  try {
+    return typeof raw === 'string' ? JSON.parse(raw) : raw;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * One entry per instant the device sampled at, as
+ * `{ at: epochMs, metrics: { parameter: value } }`.
+ *
+ * The snapshot stores each parameter as [offsetMs, value] pairs, so a 1s
+ * parameter contributes ten entries to a 10s window and a 10s parameter one.
+ */
+function samplesFromSnapshot(snapshot, subsystemKey) {
+  const spec = PARAMETER_REGISTER[subsystemKey];
+  const series = snapshot?.subsystems?.[subsystemKey];
+  const startMs = Date.parse(snapshot?.window_start || '');
+  if (!spec || !series || Number.isNaN(startMs)) return [];
+
+  const known = new Set(spec.parameters.map((p) => p.key));
+  const byOffset = new Map();
+  for (const [parameter, points] of Object.entries(series)) {
+    if (!known.has(parameter) || !Array.isArray(points)) continue;
+    for (const point of points) {
+      const [offset, value] = Array.isArray(point) ? point : [];
+      if (typeof offset !== 'number' || typeof value !== 'number') continue;
+      if (!byOffset.has(offset)) byOffset.set(offset, {});
+      byOffset.get(offset)[parameter] = roundReading(value);
+    }
+  }
+
+  return [...byOffset.entries()]
+    .sort((a, b) => a[0] - b[0])
+    .map(([offset, metrics]) => ({ at: startMs + offset, metrics }));
+}
+
+/** Hands one window's samples to the replay, newest window last. */
+function queueWindowSamples(nodeId, subsystem, samples, context, seedValues = {}) {
+  if (samples.length === 0) return false;
+
+  const key = `${nodeId}::${subsystem}`;
+  let stream = sampleStreams.get(key);
+  if (!stream) {
+    stream = { pending: [], lastAt: 0, values: { ...seedValues } };
+    sampleStreams.set(key, stream);
+  }
+  stream.context = context;
+
+  let added = 0;
+  for (const sample of samples) {
+    if (sample.at <= stream.lastAt) continue;
+    stream.pending.push(sample);
+    stream.lastAt = sample.at;
+    added += 1;
+  }
+  if (stream.pending.length > MAX_PENDING_SAMPLES) {
+    stream.pending.splice(0, stream.pending.length - MAX_PENDING_SAMPLES);
+  }
+  return added > 0;
+}
+
+/** Releases one sample per stream — called once a second. */
+function releaseQueuedSamples() {
+  for (const [key, stream] of sampleStreams.entries()) {
+    const sample = stream.pending.shift();
+    if (!sample) continue;
+
+    const [nodeId, subsystem] = key.split('::');
+    // Slow parameters keep their last value between their own samples, so the
+    // card always shows a full set of readings.
+    stream.values = { ...stream.values, ...sample.metrics };
+    const ctx = stream.context || {};
+
+    wsHub.broadcast('TELEMETRY_UPDATE', {
+      nodeId,
+      subsystem,
+      source: 'AWS_CLOUD',
+      protocol: 'AWS_HTTP',
+      metrics: stream.values,
+      parameterStatuses: ctx.parameterStatuses || {},
+      dataStatus: ctx.dataStatus || 'UNKNOWN',
+      severity: ctx.severity || 'UNKNOWN',
+      anomalies: [],
+      recordedAt: new Date(sample.at).toISOString(),
+      operationalStatus: ctx.operationalStatus,
+    });
+  }
+}
+
+export function startSampleReplayLoop() {
+  if (replayTimer) return;
+  replayTimer = setInterval(releaseQueuedSamples, SAMPLE_TICK_MS);
+}
+
+export function stopSampleReplayLoop() {
+  if (replayTimer) {
+    clearInterval(replayTimer);
+    replayTimer = null;
+  }
+  sampleStreams.clear();
 }
 
 function generateTicketCode() {
@@ -189,15 +479,27 @@ async function createMaintenanceTicketsFromAlerts(alerts = []) {
   const activeAlerts = alerts.filter(
     (a) =>
       String(a.lifecycle_status || '').toUpperCase() === 'ACTIVE' &&
-      ['WARNING', 'CRITICAL'].includes(String(a.current_status || '').toUpperCase())
+      ['WARNING', 'CRITICAL'].includes(alertSeverity(a))
   );
+  if (activeAlerts.length === 0) return;
 
-  // Group active alerts by nodeId + subsystem
+  // One ticket per AWS incident. The incident id is stable for as long as the
+  // incident is open, so a job that has already been repaired and scheduled
+  // out never comes back as a second ticket while AWS still reports it.
+  const incidentIds = [...new Set(activeAlerts.map((a) => a.incident_id).filter(Boolean))];
+  const filed = await MaintenanceRequest.find({ awsIncidentId: { $in: incidentIds } })
+    .select('awsIncidentId')
+    .lean();
+  const alreadyFiled = new Set(filed.map((t) => t.awsIncidentId));
+
+  // Group the remaining alerts by nodeId + subsystem
   const grouped = new Map();
   for (const alert of activeAlerts) {
+    if (alert.incident_id && alreadyFiled.has(alert.incident_id)) continue;
+    // A correlated fault names its subsystem in `primary_subsystem`
+    const subsystem = alertSubsystem(alert);
+    if (!subsystem) continue;
     const nodeId = toLocalNodeId(alert.locomotive_id);
-    const subsystem = String(alert.subsystem || '').toLowerCase();
-    if (!PARAMETER_REGISTER[subsystem]) continue;
     const key = `${nodeId}::${subsystem}`;
     if (!grouped.has(key)) grouped.set(key, []);
     grouped.get(key).push(alert);
@@ -215,19 +517,18 @@ async function createMaintenanceTicketsFromAlerts(alerts = []) {
     const loco = await Locomotive.findOne({ nodeId });
     if (!loco) continue;
 
-    const hasCritical = groupAlerts.some(
-      (a) => String(a.current_status || '').toUpperCase() === 'CRITICAL'
-    );
+    const hasCritical = groupAlerts.some((a) => alertSeverity(a) === 'CRITICAL');
     const severity = hasCritical ? 'CRITICAL' : 'WARNING';
 
-    const faultSummary = groupAlerts
-      .map((a) => {
-        const paramLabel = a.parameter ? a.parameter.replace(/_/g, ' ') : subsystem;
-        const obs = a.observed_value !== undefined && a.observed_value !== null ? a.observed_value : 'N/A';
-        const thr = a.threshold !== undefined && a.threshold !== null ? a.threshold : 'N/A';
-        return `${paramLabel} ${String(a.current_status).toLowerCase()} (${obs} vs threshold ${thr})`;
-      })
-      .join('; ');
+    const faultSummary = groupAlerts.map((a) => describeAlert(a, subsystem)).join('; ');
+    const incidentId = groupAlerts.find((a) => a.incident_id)?.incident_id || '';
+    const faultCode = groupAlerts.find((a) => a.fault_code)?.fault_code || '';
+    const possibleCauses = [
+      ...new Set(groupAlerts.flatMap((a) => (Array.isArray(a.possible_causes) ? a.possible_causes : []))),
+    ];
+    const recommendation = [
+      ...new Set(groupAlerts.map((a) => a.maintenance_recommendation).filter(Boolean)),
+    ].join(' ');
 
     const ticket = await MaintenanceRequest.create({
       ticketCode: generateTicketCode(),
@@ -242,14 +543,26 @@ async function createMaintenanceTicketsFromAlerts(alerts = []) {
       severity,
       source: 'AWS_CLOUD',
       faultSummary,
-      triggerReadings: loco.subsystems?.[subsystem]?.latestValues || {},
+      awsIncidentId: incidentId,
+      faultCode,
+      possibleCauses,
+      maintenanceRecommendation: recommendation,
+      // The values that actually tripped the rule, with the subsystem's last
+      // known readings underneath for anything the incident did not cite.
+      triggerReadings: {
+        ...(loco.subsystems?.[subsystem]?.latestValues || {}),
+        ...triggerReadingsFrom(groupAlerts, subsystem),
+      },
       status: WORKFLOW_STATUS.DETECTED,
       history: [
         {
           status: WORKFLOW_STATUS.DETECTED,
           actorName: 'AWS Cloud Rule Engine (ap-southeast-2)',
           actorRole: 'SYSTEM',
-          note: `AWS active incident detected (${severity}): ${faultSummary}`,
+          note:
+            `AWS active incident detected (${severity}): ${faultSummary}` +
+            (possibleCauses.length > 0 ? ` · Possible causes: ${possibleCauses.join(', ')}` : '') +
+            (recommendation ? ` · ${recommendation}` : ''),
           timestamp: new Date(),
         },
       ],
@@ -278,7 +591,9 @@ export async function syncFromAwsCloud(force = false) {
     try {
       const [fleetData, alertsData, ...locoDetails] = await Promise.all([
         awsGet('/fleet'),
-        awsGet('/alerts?limit=50'),
+        // 60 is the API's page maximum: the fleet carries well over a hundred
+        // alerts in all, and the open incidents have to be in the page we read.
+        awsGet('/alerts?limit=60'),
         ...AWS_LOCO_IDS.map((awsId) =>
           awsGet(`/locomotives/${awsId}`).catch((err) => {
             console.warn(`[AWS Loco ${awsId}]`, err.message);
@@ -293,10 +608,24 @@ export async function syncFromAwsCloud(force = false) {
         warning: fleetData.warning,
         critical: fleetData.critical,
         unknown: fleetData.unknown,
+        activeFaultCount: fleetData.active_fault_count ?? 0,
+        predictionCount: fleetData.prediction_count ?? 0,
+        locomotivesRequiringMaintenance: fleetData.locomotives_requiring_maintenance ?? 0,
+        locomotivesWithPredictions: fleetData.locomotives_with_predictions ?? 0,
+        locomotivesFullyMonitored: fleetData.locomotives_fully_monitored ?? 0,
       };
+
+      const alertList = alertsData.alerts || [];
       lastAlertsSummary = {
-        totalAlerts: alertsData.total_alerts ?? (alertsData.alerts || []).length,
-        alerts: alertsData.alerts || [],
+        totalAlerts: alertsData.total_alerts ?? alertList.length,
+        // Counts come from AWS itself: the response is a page of `limit`
+        // alerts, so counting the page would under-report the fleet.
+        activeAlerts:
+          alertsData.active_alert_count ??
+          alertList.filter((a) => String(a.lifecycle_status).toUpperCase() === 'ACTIVE').length,
+        correlatedAlerts:
+          alertsData.correlated_alert_count ?? alertList.filter(isCorrelatedAlert).length,
+        alerts: alertList,
       };
 
       for (const detail of locoDetails) {
@@ -325,12 +654,16 @@ export async function syncFromAwsCloud(force = false) {
             continue;
           }
 
-          const mappedStatus = mapAwsSeverity(sub.status);
-          const features = sub.telemetry?.features || {};
-          const extractedValues = extractFeatureValues(features, subKey);
+          const mappedStatus = resolveSubsystemStatus(sub);
+          const features = sub.telemetry?.features || sub.features || {};
+          const extractedValues = extractFeatureValues(
+            features,
+            subKey,
+            ruleAssessmentOf(sub)?.parameters
+          );
           const paramStatuses = extractParameterStatuses(sub);
           const profile =
-            sub.telemetry?.rule_assessment?.equipment_profile ||
+            ruleAssessmentOf(sub)?.equipment_profile ||
             sub.parameter_states?.[0]?.equipment_profile ||
             '';
 
@@ -356,19 +689,36 @@ export async function syncFromAwsCloud(force = false) {
             });
           }
 
-          wsHub.broadcast('TELEMETRY_UPDATE', {
-            nodeId: loco.nodeId,
-            subsystem: subKey,
-            source: 'AWS_CLOUD',
-            protocol: 'AWS_HTTP',
-            metrics: extractedValues,
+          // Hand the window's own samples to the replay so each parameter
+          // moves at its sampling interval. Only a subsystem whose window
+          // carries no samples is pushed as one update per sync.
+          const context = {
             parameterStatuses: paramStatuses,
             dataStatus: loco.subsystems[subKey].dataStatus,
             severity: mappedStatus,
-            anomalies: [],
-            recordedAt: sub.last_updated || new Date().toISOString(),
             operationalStatus: loco.operationalStatus,
-          });
+          };
+          const samples = samplesFromSnapshot(parseHistorySnapshot(sub.telemetry), subKey);
+          const queued = queueWindowSamples(
+            loco.nodeId,
+            subKey,
+            samples,
+            context,
+            extractedValues
+          );
+
+          if (!queued) {
+            wsHub.broadcast('TELEMETRY_UPDATE', {
+              nodeId: loco.nodeId,
+              subsystem: subKey,
+              source: 'AWS_CLOUD',
+              protocol: 'AWS_HTTP',
+              metrics: extractedValues,
+              ...context,
+              anomalies: [],
+              recordedAt: sub.last_updated || new Date().toISOString(),
+            });
+          }
         }
 
         await loco.save();
@@ -458,7 +808,11 @@ export async function fetchAwsHistory(nodeId, subsystem, limit = 20) {
   const windows = data?.subsystems?.[subKey] || [];
 
   return windows.map((w, idx) => {
-    const metrics = extractFeatureValues(w.features || {}, subKey);
+    const metrics = extractFeatureValues(
+      w.features || {},
+      subKey,
+      ruleAssessmentOf(w)?.parameters
+    );
     const ruleStatus =
       w.rule_assessment?.status ||
       w.rule_status ||
@@ -480,7 +834,7 @@ export async function fetchAwsHistory(nodeId, subsystem, limit = 20) {
 }
 
 export async function fetchAwsAlerts({ nodeId, limit = 20 } = {}) {
-  const qs = new URLSearchParams({ limit: String(Math.min(Number(limit) || 20, 50)) });
+  const qs = new URLSearchParams({ limit: String(Math.min(Number(limit) || 20, 60)) });
   if (nodeId) qs.set('locomotive_id', toAwsLocoId(nodeId));
   return awsGet(`/alerts?${qs.toString()}`);
 }
@@ -490,8 +844,12 @@ export function startAwsSyncLoop() {
   syncFromAwsCloud(true).catch(() => {});
   backgroundTimer = setInterval(() => {
     syncFromAwsCloud(true).catch(() => {});
-  }, 10000);
-  console.log(`[AWS Cloud] Connected to ${getBaseUrl()} (10s polling sync active)`);
+  }, SYNC_INTERVAL_MS);
+  startSampleReplayLoop();
+  console.log(
+    `[AWS Cloud] Connected to ${getBaseUrl()} ` +
+      `(${SYNC_INTERVAL_MS / 1000}s window sync, readings replayed to the dashboard once a second)`
+  );
 }
 
 export function stopAwsSyncLoop() {
@@ -499,6 +857,7 @@ export function stopAwsSyncLoop() {
     clearInterval(backgroundTimer);
     backgroundTimer = null;
   }
+  stopSampleReplayLoop();
 }
 
 export function getAwsCloudStatus() {
@@ -511,8 +870,8 @@ export function getAwsCloudStatus() {
     lastError,
     authInvalid,
     fleetSummary: lastFleetSummary,
-    activeAlertsCount: lastAlertsSummary
-      ? (lastAlertsSummary.alerts || []).filter((a) => a.lifecycle_status === 'ACTIVE').length
-      : 0,
+    activeAlertsCount: lastAlertsSummary?.activeAlerts ?? 0,
+    correlatedAlertsCount: lastAlertsSummary?.correlatedAlerts ?? 0,
+    totalAlertsCount: lastAlertsSummary?.totalAlerts ?? 0,
   };
 }

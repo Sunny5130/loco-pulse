@@ -71,6 +71,26 @@ const maintenanceRequestSchema = new mongoose.Schema(
       type: String,
       required: true,
     },
+    // AWS incident this ticket was raised from. One incident raises exactly one
+    // ticket, so a repaired job never reappears while AWS still reports it.
+    awsIncidentId: {
+      type: String,
+      default: '',
+      index: true,
+    },
+    // The named fault behind a correlated incident, e.g. GEARBOX_LUBRICATION_LOSS
+    faultCode: {
+      type: String,
+      default: '',
+    },
+    possibleCauses: {
+      type: [String],
+      default: [],
+    },
+    maintenanceRecommendation: {
+      type: String,
+      default: '',
+    },
     triggerReadings: {
       type: mongoose.Schema.Types.Mixed,
       default: {},

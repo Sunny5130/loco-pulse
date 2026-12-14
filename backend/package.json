@@ -8,7 +8,8 @@
     "start": "nodemon src/server.js",
     "dev": "node --watch src/server.js",
     "seed": "node src/seed/runSeed.js",
-    "reset:data": "node src/seed/resetOperationalData.js"
+    "reset:data": "node src/seed/resetOperationalData.js",
+    "fix:vibration": "node src/seed/fixVibrationUnits.js"
   },
   "dependencies": {
     "aedes": "^0.51.3",

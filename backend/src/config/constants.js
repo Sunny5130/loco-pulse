@@ -388,15 +388,18 @@ export const PARAMETER_REGISTER = {
         criticalThreshold: 80,
       },
       {
+        // Reported as window RMS acceleration in g, the same metric and
+        // thresholds the cloud rule engine judges it by (WAG9_REFERENCE).
+        // The Node 1 bench sensor (SW-420) is a digital trip, so it posts 0
+        // when quiet and 1 when it fires, which reads as a critical event here.
         key: 'vibration',
         label: 'Vibration',
-        unit: '0/1',
+        unit: 'g',
         intervalSec: 1,
         samplesPerHour: 3600,
-        normalRange: [0, 0],
-        warningThreshold: 1,
-        criticalThreshold: 1,
-        isBinary: true,
+        normalRange: [0.02, 0.25],
+        warningThreshold: 0.3,
+        criticalThreshold: 0.6,
       },
       {
         key: 'current',

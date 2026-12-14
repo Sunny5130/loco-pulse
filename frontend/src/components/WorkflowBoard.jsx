@@ -631,6 +631,22 @@ export default function WorkflowBoard({ user, config, requests, onRefresh }) {
                       })}
                     </div>
                   )}
+
+                  {/* What the AWS rule engine says about this fault */}
+                  {(activeTicket.possibleCauses?.length > 0 || activeTicket.maintenanceRecommendation) && (
+                    <div style={{ marginTop: 8, fontSize: '0.8rem', color: 'var(--text-dim)', display: 'flex', flexDirection: 'column', gap: 3 }}>
+                      {activeTicket.possibleCauses?.length > 0 && (
+                        <div>
+                          <strong>Possible causes:</strong> {activeTicket.possibleCauses.join(', ')}
+                        </div>
+                      )}
+                      {activeTicket.maintenanceRecommendation && (
+                        <div>
+                          <strong>Recommended check:</strong> {activeTicket.maintenanceRecommendation}
+                        </div>
+                      )}
+                    </div>
+                  )}
                 </div>
 
                 {/* Engineer Repair Report (once logged) */}
