@@ -24,6 +24,18 @@ export function detectedAt(ticket) {
   return Number.isNaN(d.getTime()) ? null : d;
 }
 
+/**
+ * Formats the repair cost an engineer filed, e.g. "₹12,400". Returns
+ * "Not reported" when the engineer left the figure blank, so a missing cost
+ * never reads as a free repair.
+ */
+export function formatRepairCost(cost) {
+  if (cost === null || cost === undefined || cost === '') return 'Not reported';
+  const num = Number(cost);
+  if (Number.isNaN(num)) return 'Not reported';
+  return `₹${num.toLocaleString('en-IN')}`;
+}
+
 /** Formats a fault detection time as e.g. "14 Dec 2026, 10:52 PM". */
 export function formatDetectedAt(ticket) {
   const d = detectedAt(ticket);

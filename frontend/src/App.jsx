@@ -8,6 +8,7 @@ import BoardCommandCenter from './components/BoardCommandCenter';
 import SupervisorHub from './components/SupervisorHub';
 import DepotAndEngineerHub from './components/DepotAndEngineerHub';
 import DepotWorkQueue from './components/DepotWorkQueue';
+import MaintenanceCostPanel from './components/MaintenanceCostPanel';
 import ProfilePanel from './components/ProfilePanel';
 import Avatar from './components/Avatar';
 import ChatPanel from './components/ChatPanel';
@@ -21,6 +22,7 @@ import {
   ArrowLeft,
   CalendarClock,
   ClipboardList,
+  IndianRupee,
   LayoutDashboard,
   LogOut,
   MessagesSquare,
@@ -330,11 +332,9 @@ export default function App() {
     setToasts((prev) => prev.filter((t) => t.id !== notif.id));
     const target = notif.targetTab || 'workflow';
     // Engineers have no tracking console — send them where they act: their
-    // repair workbench page.
+    // repair workbench page. The Board reads the trail from its command centre.
     const hasTracking =
-      user?.role === 'RAILWAY_BOARD' ||
-      user?.role === 'MAINTENANCE_SUPERVISOR' ||
-      user?.role === 'ASSISTANT_SUPERVISOR';
+      user?.role === 'MAINTENANCE_SUPERVISOR' || user?.role === 'ASSISTANT_SUPERVISOR';
     const fallbackTab = user?.role === 'MAINTENANCE_ENGINEER' ? 'repairs' : 'overview';
     setActiveTab(target === 'workflow' && !hasTracking ? fallbackTab : target);
   }
@@ -372,17 +372,20 @@ export default function App() {
   // zone-wide telemetry console, so the fleet diagnostics tab is hidden for them.
   const canViewFleetTab = user.role !== 'MAINTENANCE_SUPERVISOR';
   const canViewSchedulingTab = user.role === 'RAILWAY_BOARD';
+  // Maintenance spend is a Board-level question: which zone, depot and
+  // locomotive the money went on.
+  const canViewCostTab = user.role === 'RAILWAY_BOARD';
   // Railway Board Management does not take part in ticket conversations — it
   // reads the request trail and schedules trains — so it gets no Messages page.
   const canViewChatTab = user.role !== 'RAILWAY_BOARD';
   // The tracking & dispatch console follows the request through the hierarchy:
-  // Board and State Supervisor watch it end to end, and the Depot AMS tracks the
+  // the State Supervisor watches it end to end, and the Depot AMS tracks the
   // requests sent to their depot (assign an engineer, then forward the finished
   // repair back to the Supervisor). Engineers act from their repair workbench.
+  // Railway Board Management reads the same trail from the audit log on its
+  // command centre, so it does not get this page.
   const canViewTrackingTab =
-    user.role === 'RAILWAY_BOARD' ||
-    user.role === 'MAINTENANCE_SUPERVISOR' ||
-    user.role === 'ASSISTANT_SUPERVISOR';
+    user.role === 'MAINTENANCE_SUPERVISOR' || user.role === 'ASSISTANT_SUPERVISOR';
   // Engineers get their repair queue as its own page instead of a block inside
   // the workbench dashboard.
   const canViewRepairsTab = user.role === 'MAINTENANCE_ENGINEER';
@@ -446,6 +449,7 @@ export default function App() {
     (!canViewSchedulingTab && activeTab === 'schedules') ||
     (!canViewRepairsTab && activeTab === 'repairs') ||
     (!canViewChatTab && activeTab === 'chat') ||
+    (!canViewCostTab && activeTab === 'costs') ||
     (!canViewTrackingTab && activeTab === 'workflow')
       ? 'overview'
       : activeTab;
@@ -525,6 +529,15 @@ export default function App() {
             >
               <CalendarClock size={15} /> Send for Scheduling
               {readyForIrctcCount > 0 && <span className="badge-count">{readyForIrctcCount}</span>}
+            </button>
+          )}
+          {canViewCostTab && (
+            <button
+              type="button"
+              className={`nav-tab ${effectiveTab === 'costs' ? 'active' : ''}`}
+              onClick={() => setActiveTab('costs')}
+            >
+              <IndianRupee size={15} /> Maintenance Cost
             </button>
           )}
         </nav>
@@ -655,7 +668,7 @@ export default function App() {
             initialNodeId={telemetryTarget.nodeId}
             initialSubsystem={telemetryTarget.subsystem}
             onRefresh={loadDashboardData}
-            onNavigateWorkflow={() => setActiveTab('workflow')}
+            onNavigateWorkflow={canViewTrackingTab ? () => setActiveTab('workflow') : null}
           />
         )}
 
@@ -693,6 +706,10 @@ export default function App() {
             schedules={schedules}
             onRefresh={loadDashboardData}
           />
+        )}
+
+        {effectiveTab === 'costs' && canViewCostTab && (
+          <MaintenanceCostPanel user={user} config={config} requests={requests} />
         )}
       </main>
     </div>

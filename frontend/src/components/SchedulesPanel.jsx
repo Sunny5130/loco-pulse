@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react';
 import { api } from '../api';
+import { formatRepairCost } from '../lib/faultText';
 import { CheckCircle2, Send, ShieldCheck, Train } from 'lucide-react';
 
 const IRCTC_TEAMS = [
@@ -11,7 +12,6 @@ const IRCTC_TEAMS = [
 ];
 
 export default function SchedulesPanel({ user, config, requests = [], schedules = [], onRefresh }) {
-  const [formByTicket, setFormByTicket] = useState({});
   const [busyId, setBusyId] = useState(null);
   const [error, setError] = useState('');
   const [feedback, setFeedback] = useState('');
@@ -28,31 +28,34 @@ export default function SchedulesPanel({ user, config, requests = [], schedules 
     [schedules]
   );
 
-  function getForm(ticket) {
-    return (
-      formByTicket[ticket._id] || {
-        irctcTeam: IRCTC_TEAMS[0],
-        trainNumber: `12${Math.floor(100 + (ticket.nodeId?.charCodeAt(5) || 1) * 7)}`,
-        trainName: 'LocoPulse Express',
-        originStation: ticket.workshopDepot?.split(' ')[0] || 'Origin',
-        destinationStation: 'New Delhi',
-        departureTime: new Date(Date.now() + 2 * 3600 * 1000).toISOString().slice(0, 16),
-        priority: 'EXPRESS',
-        remarks: 'Maintenance completed & supervisor cleared — forward to IRCTC team',
-      }
-    );
+  /**
+   * The Board only decides *that* a cleared locomotive goes back into service;
+   * the train number, route and timing are the IRCTC team's call. So the
+   * handover carries a proposal built from the ticket, and the Board sees one
+   * button instead of a form.
+   */
+  function buildDispatch(ticket) {
+    return {
+      irctcTeam: IRCTC_TEAMS[0],
+      trainNumber: `12${Math.floor(100 + (ticket.nodeId?.charCodeAt(5) || 1) * 7)}`,
+      trainName: 'LocoPulse Express',
+      originStation: ticket.workshopDepot?.split(' ')[0] || 'Origin',
+      destinationStation: 'New Delhi',
+      departureTime: new Date(Date.now() + 2 * 3600 * 1000).toISOString().slice(0, 16),
+      priority: 'EXPRESS',
+      remarks: `Maintenance completed at ${ticket.workshopDepot} & supervisor cleared — forward to IRCTC team`,
+    };
   }
 
-  async function handleSendToIrctc(e, ticket) {
-    e.preventDefault();
+  async function handleSendToIrctc(ticket) {
     setBusyId(ticket._id);
     setError('');
     setFeedback('');
     try {
-      const payload = getForm(ticket);
+      const payload = buildDispatch(ticket);
       await api.scheduleTrain(ticket._id, payload);
       setFeedback(
-        `${ticket.locomotiveName} (${ticket.ticketCode}) sent to ${payload.irctcTeam} for Train ${payload.trainNumber} scheduling.`
+        `${ticket.locomotiveName} (${ticket.ticketCode}) released from ${ticket.workshopDepot} and sent to ${payload.irctcTeam}.`
       );
       onRefresh?.();
     } catch (err) {
@@ -94,7 +97,6 @@ export default function SchedulesPanel({ user, config, requests = [], schedules 
         ) : (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
             {maintenanceCompletedQueue.map((ticket) => {
-              const form = getForm(ticket);
               return (
                 <div
                   key={ticket._id}
@@ -121,159 +123,48 @@ export default function SchedulesPanel({ user, config, requests = [], schedules 
                       <div style={{ fontWeight: 700, fontSize: '1rem', marginTop: 6 }}>
                         {ticket.locomotiveName} — {register[ticket.subsystem]?.label || ticket.subsystem}
                       </div>
+                      <div style={{ fontSize: '0.85rem', color: 'var(--navy)', marginTop: 6 }}>
+                        Currently standing at: <strong>{ticket.workshopDepot}</strong>
+                      </div>
                       <div style={{ fontSize: '0.8rem', color: 'var(--muted)', marginTop: 2 }}>
-                        Workshop Depot: <strong>{ticket.workshopDepot}</strong> • Accepted by:{' '}
-                        <strong>{ticket.supervisorId?.name || 'State Supervisor'}</strong>
+                        Cleared by: <strong>{ticket.supervisorId?.name || 'State Supervisor'}</strong>
                       </div>
                       {ticket.repairReport?.actionTaken && (
                         <div style={{ fontSize: '0.8rem', color: '#166534', marginTop: 6 }}>
                           <strong>Repair Summary:</strong> {ticket.repairReport.rootCause} →{' '}
-                          {ticket.repairReport.actionTaken} (Parts: {ticket.repairReport.partsReplaced || 'None'})
+                          {ticket.repairReport.actionTaken} (Parts: {ticket.repairReport.partsReplaced || 'None'} ·
+                          Cost: {formatRepairCost(ticket.repairReport.repairCost)})
                         </div>
                       )}
                     </div>
                   </div>
 
                   {user.role === 'RAILWAY_BOARD' ? (
-                    <form
-                      onSubmit={(e) => handleSendToIrctc(e, ticket)}
-                      style={{ marginTop: 14, paddingTop: 14, borderTop: '1px solid #bbf7d0' }}
+                    <div
+                      style={{
+                        marginTop: 14,
+                        paddingTop: 14,
+                        borderTop: '1px solid #bbf7d0',
+                        display: 'flex',
+                        flexWrap: 'wrap',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        gap: 10,
+                      }}
                     >
-                      <div style={{ fontWeight: 700, fontSize: '0.83rem', color: 'var(--navy)', marginBottom: 10 }}>
-                        Forward Cleared Locomotive to IRCTC Scheduling Team
+                      <div style={{ fontSize: '0.8rem', color: 'var(--muted)' }}>
+                        Release this locomotive from {ticket.workshopDepot} and hand it to the IRCTC
+                        scheduling team.
                       </div>
-                      <div className="grid-3" style={{ gap: 10 }}>
-                        <div className="form-group" style={{ marginBottom: 4 }}>
-                          <label>IRCTC Team / Division</label>
-                          <select
-                            className="form-control"
-                            value={form.irctcTeam}
-                            onChange={(e) =>
-                              setFormByTicket({
-                                ...formByTicket,
-                                [ticket._id]: { ...form, irctcTeam: e.target.value },
-                              })
-                            }
-                          >
-                            {IRCTC_TEAMS.map((team) => (
-                              <option key={team} value={team}>{team}</option>
-                            ))}
-                          </select>
-                        </div>
-
-                        <div className="form-group" style={{ marginBottom: 4 }}>
-                          <label>Suggested Train Number</label>
-                          <input
-                            className="form-control"
-                            required
-                            value={form.trainNumber}
-                            onChange={(e) =>
-                              setFormByTicket({
-                                ...formByTicket,
-                                [ticket._id]: { ...form, trainNumber: e.target.value },
-                              })
-                            }
-                          />
-                        </div>
-
-                        <div className="form-group" style={{ marginBottom: 4 }}>
-                          <label>Train Service Name</label>
-                          <input
-                            className="form-control"
-                            required
-                            value={form.trainName}
-                            onChange={(e) =>
-                              setFormByTicket({
-                                ...formByTicket,
-                                [ticket._id]: { ...form, trainName: e.target.value },
-                              })
-                            }
-                          />
-                        </div>
-
-                        <div className="form-group" style={{ marginBottom: 4 }}>
-                          <label>Origin Station</label>
-                          <input
-                            className="form-control"
-                            required
-                            value={form.originStation}
-                            onChange={(e) =>
-                              setFormByTicket({
-                                ...formByTicket,
-                                [ticket._id]: { ...form, originStation: e.target.value },
-                              })
-                            }
-                          />
-                        </div>
-
-                        <div className="form-group" style={{ marginBottom: 4 }}>
-                          <label>Destination Station</label>
-                          <input
-                            className="form-control"
-                            required
-                            value={form.destinationStation}
-                            onChange={(e) =>
-                              setFormByTicket({
-                                ...formByTicket,
-                                [ticket._id]: { ...form, destinationStation: e.target.value },
-                              })
-                            }
-                          />
-                        </div>
-
-                        <div className="form-group" style={{ marginBottom: 4 }}>
-                          <label>Proposed Departure</label>
-                          <input
-                            type="datetime-local"
-                            className="form-control"
-                            required
-                            value={form.departureTime}
-                            onChange={(e) =>
-                              setFormByTicket({
-                                ...formByTicket,
-                                [ticket._id]: { ...form, departureTime: e.target.value },
-                              })
-                            }
-                          />
-                        </div>
-                      </div>
-
-                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, alignItems: 'center', marginTop: 10 }}>
-                        <select
-                          className="form-control"
-                          style={{ width: 'auto', padding: '7px 10px', fontSize: '0.82rem' }}
-                          value={form.priority}
-                          onChange={(e) =>
-                            setFormByTicket({
-                              ...formByTicket,
-                              [ticket._id]: { ...form, priority: e.target.value },
-                            })
-                          }
-                        >
-                          <option value="EXPRESS">EXPRESS</option>
-                          <option value="SUPERFAST">SUPERFAST</option>
-                          <option value="FREIGHT">FREIGHT</option>
-                          <option value="SPECIAL">SPECIAL</option>
-                        </select>
-
-                        <input
-                          className="form-control"
-                          style={{ flex: 1, minWidth: 220, padding: '7px 10px', fontSize: '0.82rem' }}
-                          placeholder="Remarks for IRCTC Team"
-                          value={form.remarks}
-                          onChange={(e) =>
-                            setFormByTicket({
-                              ...formByTicket,
-                              [ticket._id]: { ...form, remarks: e.target.value },
-                            })
-                          }
-                        />
-
-                        <button type="submit" className="btn btn-primary btn-sm" disabled={busyId === ticket._id}>
-                          <Send size={14} /> {busyId === ticket._id ? 'Sending...' : 'Send to IRCTC Team'}
-                        </button>
-                      </div>
-                    </form>
+                      <button
+                        type="button"
+                        className="btn btn-primary btn-sm"
+                        disabled={busyId === ticket._id}
+                        onClick={() => handleSendToIrctc(ticket)}
+                      >
+                        <Send size={14} /> {busyId === ticket._id ? 'Sending...' : 'Send to IRCTC Team'}
+                      </button>
+                    </div>
                   ) : (
                     <div style={{ marginTop: 10, fontSize: '0.8rem', color: 'var(--navy)', fontWeight: 600 }}>
                       <CheckCircle2 size={14} style={{ verticalAlign: 'middle', marginRight: 5, color: 'var(--green)' }} />

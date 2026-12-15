@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { api } from '../api';
-import { cleanFaultSummary, formatDetectedAt } from '../lib/faultText';
+import { cleanFaultSummary, formatDetectedAt, formatRepairCost } from '../lib/faultText';
 import {
   CheckCircle2,
   ClipboardCheck,
@@ -83,7 +83,7 @@ export default function DepotWorkQueue({ user, config, requests, onRefresh, onOp
 
   function getRepairForm(ticketId) {
     return (
-      repairFormByTicket[ticketId] || { rootCause: '', actionTaken: '', partsReplaced: '' }
+      repairFormByTicket[ticketId] || { rootCause: '', actionTaken: '', partsReplaced: '', repairCost: '' }
     );
   }
 
@@ -271,6 +271,9 @@ export default function DepotWorkQueue({ user, config, requests, onRefresh, onOp
                           <strong>Parts Replaced:</strong>{' '}
                           {ticket.repairReport.partsReplaced || 'None'}
                         </div>
+                        <div>
+                          <strong>Repair Cost:</strong> {formatRepairCost(ticket.repairReport.repairCost)}
+                        </div>
                       </div>
                     )}
                     <div className="depot-job-actions">
@@ -342,7 +345,7 @@ export default function DepotWorkQueue({ user, config, requests, onRefresh, onOp
                     <div style={{ fontWeight: 700, fontSize: '0.8rem', color: 'var(--navy)', marginBottom: 6 }}>
                       Log Completed Repair
                     </div>
-                    <div className="grid-3" style={{ gap: 8 }}>
+                    <div className="grid-2" style={{ gap: 8 }}>
                       <input
                         className="form-control"
                         required
@@ -353,15 +356,24 @@ export default function DepotWorkQueue({ user, config, requests, onRefresh, onOp
                       <input
                         className="form-control"
                         required
-                        placeholder="Action taken"
+                        placeholder="Action taken — what maintenance was done"
                         value={form.actionTaken}
                         onChange={(e) => setRepairField(ticket._id, 'actionTaken', e.target.value)}
                       />
                       <input
                         className="form-control"
-                        placeholder="Parts replaced (optional)"
+                        placeholder="Parts replaced (e.g. 2x brake pads, oil seal)"
                         value={form.partsReplaced}
                         onChange={(e) => setRepairField(ticket._id, 'partsReplaced', e.target.value)}
+                      />
+                      <input
+                        className="form-control"
+                        type="number"
+                        min="0"
+                        step="1"
+                        placeholder="Repair cost (₹)"
+                        value={form.repairCost}
+                        onChange={(e) => setRepairField(ticket._id, 'repairCost', e.target.value)}
                       />
                     </div>
                     <button

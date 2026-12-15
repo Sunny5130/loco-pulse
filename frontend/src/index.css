@@ -1621,24 +1621,179 @@ input, select, textarea {
 
 .loco-inspect-btn:hover { background: #1e40af; }
 
+/* ---- whole-machine health roll-up, under the title ---- */
+.loco-health-strip {
+  display: inline-flex;
+  align-items: center;
+  gap: 18px;
+  flex-wrap: wrap;
+  margin: 10px 0 2px;
+  padding: 8px 18px 8px 14px;
+  border: 1px solid var(--border);
+  border-left: 5px solid #cbd5e1;
+  border-radius: 12px;
+  background: #f8fafc;
+}
+
+.loco-health-strip.ok { border-left-color: var(--green); }
+.loco-health-strip.warn { border-left-color: var(--amber); }
+.loco-health-strip.crit { border-left-color: var(--red); }
+
+.loco-health-score {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.loco-health-num {
+  font-size: 1.7rem;
+  font-weight: 800;
+  line-height: 1;
+  color: var(--navy);
+}
+
+.loco-health-strip.ok .loco-health-num { color: #15803d; }
+.loco-health-strip.warn .loco-health-num { color: #b45309; }
+.loco-health-strip.crit .loco-health-num { color: var(--red); }
+
+.loco-health-label {
+  font-size: 0.78rem;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  color: var(--muted);
+}
+
+.loco-health-meter {
+  flex: 1 1 220px;
+  min-width: 180px;
+}
+
+.loco-health-track {
+  height: 9px;
+  border-radius: 5px;
+  background: #e5ecf4;
+  overflow: hidden;
+}
+
+.loco-health-fill {
+  height: 100%;
+  border-radius: 5px;
+  background: #94a3b8;
+  transition: width 0.4s ease;
+}
+
+.loco-health-strip.ok .loco-health-fill { background: var(--green); }
+.loco-health-strip.warn .loco-health-fill { background: var(--amber); }
+.loco-health-strip.crit .loco-health-fill { background: var(--red); }
+
+.loco-health-note {
+  margin-top: 5px;
+  font-size: 0.76rem;
+  color: var(--muted);
+}
+
+.loco-health-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+  font-size: 0.72rem;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  border-radius: 8px;
+  padding: 6px 12px;
+  background: #f1f5f9;
+  color: #64748b;
+}
+
+.loco-health-chip.ok { background: #dcfce7; color: #15803d; }
+.loco-health-chip.warn { background: #fef3c7; color: #b45309; }
+.loco-health-chip.crit { background: var(--red-soft); color: var(--red); }
+
 .loco-diagram {
   position: relative;
-  display: grid;
-  grid-template-columns: 1fr 1fr 1fr;
-  grid-template-areas:
-    'tl tm tr'
-    'art art art'
-    'bl .  br';
-  gap: 10px;
-  align-items: center;
-  justify-items: center;
-  padding-top: 6px;
-  max-width: 860px;
+  padding-top: 4px;
+  max-width: 830px;
   margin: 0 auto;
 }
 
+.loco-diagram-scroll {
+  overflow-x: auto;
+  overflow-y: hidden;
+  -webkit-overflow-scrolling: touch;
+}
+
+.loco-cutaway {
+  display: block;
+  width: 100%;
+  height: auto;
+  user-select: none;
+}
+
+/* clickable callout cards + parts inside the cut-away */
+.loco-hit {
+  cursor: pointer;
+}
+
+.loco-hit .loco-card-box,
+.loco-hit .loco-part-shape {
+  transition: stroke 0.15s ease, filter 0.15s ease;
+}
+
+.loco-hit:hover .loco-card-box {
+  stroke: #0e294b;
+}
+
+.loco-hit:focus {
+  outline: none;
+}
+
+.loco-hit:focus-visible .loco-card-box {
+  stroke: #0e294b;
+  stroke-width: 2.6;
+}
+
+.loco-hit:hover .loco-part-shape {
+  filter: brightness(0.96);
+}
+
+.loco-lead {
+  pointer-events: none;
+}
+
+.loco-part-dot.crit {
+  animation: locoDotPulse 1.3s ease-in-out infinite;
+}
+
+.loco-part-dot.warn {
+  animation: locoDotPulse 2.2s ease-in-out infinite;
+}
+
+@keyframes locoDotPulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.25; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .loco-part-dot.crit,
+  .loco-part-dot.warn { animation: none; }
+}
+
+/* compact tap list — only on narrow screens, where drawn cards get small */
+.loco-callout-list {
+  display: none;
+}
+
+.loco-callout-health {
+  font-size: 0.78rem;
+  font-weight: 800;
+  color: var(--navy);
+  margin-left: auto;
+  padding-right: 2px;
+}
+
 .loco-art {
-  grid-area: art;
   width: 100%;
   max-width: 520px;
   height: auto;
@@ -1671,29 +1826,6 @@ input, select, textarea {
   background: #f3f8ff;
   box-shadow: 0 0 0 2px rgba(14, 41, 75, 0.14);
 }
-
-.loco-callout.pos-top-left { grid-area: tl; }
-.loco-callout.pos-top-mid { grid-area: tm; }
-.loco-callout.pos-top-right { grid-area: tr; }
-.loco-callout.pos-bottom-left { grid-area: bl; }
-.loco-callout.pos-bottom-right { grid-area: br; }
-
-/* a leader line reaching toward the loco body */
-.loco-callout::after {
-  content: '';
-  position: absolute;
-  left: 50%;
-  width: 1px;
-  height: 22px;
-  background: linear-gradient(to bottom, var(--border), rgba(148, 163, 184, 0.15));
-}
-
-.loco-callout.pos-top-left::after,
-.loco-callout.pos-top-mid::after,
-.loco-callout.pos-top-right::after { top: 100%; }
-
-.loco-callout.pos-bottom-left::after,
-.loco-callout.pos-bottom-right::after { bottom: 100%; }
 
 .loco-callout-name {
   font-size: 0.82rem;
@@ -1733,13 +1865,21 @@ input, select, textarea {
 .loco-callout.crit { border-left: 3px solid var(--red); }
 .loco-callout.unknown { border-left: 3px solid #cbd5e1; }
 
-@media (max-width: 640px) {
-  .loco-diagram {
-    grid-template-columns: 1fr;
-    grid-template-areas: 'tl' 'tm' 'tr' 'art' 'bl' 'br';
+@media (max-width: 760px) {
+  /* the drawn cards shrink below the legible size here, so the diagram
+     becomes a pannable picture with a tap list underneath it */
+  .loco-cutaway { min-width: 680px; }
+  .loco-diagram-scroll {
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 4px;
   }
-  .loco-callout { width: 100%; justify-content: space-between; }
-  .loco-callout::after { display: none; }
+  .loco-callout-list {
+    display: grid;
+    gap: 8px;
+    margin-top: 12px;
+  }
+  .loco-callout { width: 100%; }
 }
 
 /* ---- Combined fleet overview list ---- */
@@ -3149,4 +3289,99 @@ input, select, textarea {
   height: 100%;
   border-radius: 999px;
   transition: width 0.4s ease;
+}
+
+/* =========================================================
+   Board — ticket audit drawer (stage times + engineer report)
+   ========================================================= */
+.audit-cell {
+  background: #f8fafc;
+  padding: 14px 16px;
+}
+
+.audit-panel {
+  display: grid;
+  grid-template-columns: minmax(230px, 1fr) minmax(260px, 1.3fr);
+  gap: 18px;
+}
+
+.audit-sub {
+  font-size: 0.72rem;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted);
+  margin-bottom: 8px;
+}
+
+.audit-steps {
+  list-style: none;
+  margin: 0;
+  padding: 0 0 0 14px;
+  border-left: 2px solid #dbe3ec;
+}
+
+.audit-steps li {
+  position: relative;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 8px;
+  padding: 3px 0;
+}
+
+.audit-steps li::before {
+  content: '';
+  position: absolute;
+  left: -19px;
+  top: 10px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #fff;
+  border: 2px solid var(--blue);
+}
+
+.audit-steps li:last-child::before {
+  background: var(--blue);
+}
+
+.audit-stage {
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: var(--navy);
+}
+
+.audit-time {
+  font-size: 0.73rem;
+  color: var(--muted);
+}
+
+.audit-report {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 4px 14px;
+  margin: 0;
+  font-size: 0.79rem;
+}
+
+.audit-report dt {
+  font-weight: 700;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.audit-report dd {
+  margin: 0;
+  color: var(--text);
+}
+
+.audit-empty {
+  font-size: 0.78rem;
+  color: var(--muted);
+  font-style: italic;
+}
+
+@media (max-width: 780px) {
+  .audit-panel { grid-template-columns: 1fr; }
 }

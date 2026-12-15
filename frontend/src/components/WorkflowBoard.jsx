@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { api } from '../api';
-import { cleanFaultSummary } from '../lib/faultText';
+import { cleanFaultSummary, formatRepairCost } from '../lib/faultText';
 import {
   AlertTriangle,
   ArrowRight,
@@ -275,13 +275,10 @@ export default function WorkflowBoard({ user, config, requests, onRefresh }) {
     ? selectedEngByTicket[activeTicket._id] || matchingEngineers[0]?._id || ''
     : '';
 
+  const blankRepairForm = { rootCause: '', actionTaken: '', partsReplaced: '', repairCost: '' };
   const repairForm = activeTicket
-    ? repairFormByTicket[activeTicket._id] || {
-        rootCause: '',
-        actionTaken: '',
-        partsReplaced: '',
-      }
-    : { rootCause: '', actionTaken: '', partsReplaced: '' };
+    ? repairFormByTicket[activeTicket._id] || blankRepairForm
+    : blankRepairForm;
 
   const schedForm = activeTicket
     ? scheduleFormByTicket[activeTicket._id] || {
@@ -655,10 +652,11 @@ export default function WorkflowBoard({ user, config, requests, onRefresh }) {
                     <div style={{ fontWeight: 700, fontSize: '0.82rem', color: '#166534', marginBottom: 4 }}>
                       Verified Engineer Repair Report
                     </div>
-                    <div className="grid-3" style={{ gap: 8, fontSize: '0.8rem' }}>
+                    <div className="grid-2" style={{ gap: 8, fontSize: '0.8rem' }}>
                       <div><strong>Root Cause:</strong> {activeTicket.repairReport.rootCause}</div>
                       <div><strong>Action Taken:</strong> {activeTicket.repairReport.actionTaken}</div>
                       <div><strong>Parts Replaced:</strong> {activeTicket.repairReport.partsReplaced || 'None'}</div>
+                      <div><strong>Repair Cost:</strong> {formatRepairCost(activeTicket.repairReport.repairCost)}</div>
                     </div>
                   </div>
                 )}
@@ -851,7 +849,7 @@ export default function WorkflowBoard({ user, config, requests, onRefresh }) {
                           runAction(activeTicket._id, () => api.completeRepair(activeTicket._id, repairForm));
                         }}
                       >
-                        <div className="grid-3" style={{ gap: 8 }}>
+                        <div className="grid-2" style={{ gap: 8 }}>
                           <input
                             className="form-control"
                             required
@@ -867,7 +865,7 @@ export default function WorkflowBoard({ user, config, requests, onRefresh }) {
                           <input
                             className="form-control"
                             required
-                            placeholder="Action taken"
+                            placeholder="Action taken — what maintenance was done"
                             value={repairForm.actionTaken}
                             onChange={(e) =>
                               setRepairFormByTicket({
@@ -878,12 +876,26 @@ export default function WorkflowBoard({ user, config, requests, onRefresh }) {
                           />
                           <input
                             className="form-control"
-                            placeholder="Parts replaced (optional)"
+                            placeholder="Parts replaced (e.g. 2x brake pads, oil seal)"
                             value={repairForm.partsReplaced}
                             onChange={(e) =>
                               setRepairFormByTicket({
                                 ...repairFormByTicket,
                                 [activeTicket._id]: { ...repairForm, partsReplaced: e.target.value },
+                              })
+                            }
+                          />
+                          <input
+                            className="form-control"
+                            type="number"
+                            min="0"
+                            step="1"
+                            placeholder="Repair cost (₹)"
+                            value={repairForm.repairCost}
+                            onChange={(e) =>
+                              setRepairFormByTicket({
+                                ...repairFormByTicket,
+                                [activeTicket._id]: { ...repairForm, repairCost: e.target.value },
                               })
                             }
                           />

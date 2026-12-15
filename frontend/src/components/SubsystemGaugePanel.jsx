@@ -63,8 +63,7 @@ export default function SubsystemGaugePanel({ loco, subsystem, config, onOpenStr
             <span className={`status-badge status-${status}`}>{status}</span>
           </h3>
           <div style={{ fontSize: '0.8rem', color: 'var(--muted)' }}>
-            {loco.nodeId} — {loco.name} · {spec.parameters.length} monitored parameters. Click another subsystem on
-            the schematic above to switch.
+            {loco.nodeId} — {loco.name} · {spec.parameters.length} monitored parameters
           </div>
         </div>
 

@@ -1,6 +1,6 @@
 import { Fragment, useMemo, useState } from 'react';
 import { api } from '../api';
-import { cleanFaultSummary } from '../lib/faultText';
+import { cleanFaultSummary, formatRepairCost } from '../lib/faultText';
 import {
   Activity,
   AlertTriangle,
@@ -12,6 +12,20 @@ import {
   Wrench,
   Clock,
 } from 'lucide-react';
+
+/** Date and time a ticket reached one stage, e.g. "16 Dec 2026, 12:08 AM". */
+function formatStageTime(value) {
+  if (!value) return '—';
+  const d = new Date(value);
+  if (Number.isNaN(d.getTime())) return '—';
+  return d.toLocaleString([], {
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+}
 
 export default function BoardCommandCenter({
   user,
@@ -602,8 +616,6 @@ export default function BoardCommandCenter({
                   <th>Subsystem</th>
                   <th>Severity</th>
                   <th>Status</th>
-                  <th>Assigned Team</th>
-                  <th>Repair Details</th>
                   <th>Audit</th>
                 </tr>
               </thead>
@@ -623,19 +635,6 @@ export default function BoardCommandCenter({
                       <td>{config?.parameterRegister?.[r.subsystem]?.label || r.subsystem}</td>
                       <td><span className={`status-badge status-${r.severity}`}>{r.severity}</span></td>
                       <td><span className={`status-badge status-${r.status}`}>{r.status.replace(/_/g, ' ')}</span></td>
-                      <td style={{ fontSize: '0.75rem' }}>
-                        <div>Sup: {r.supervisorId?.name || '—'}</div>
-                        <div>AMS: {r.assistantSupervisorId?.name || '—'}</div>
-                        <div>Eng: {r.engineerId?.name || '—'}</div>
-                      </td>
-                      <td style={{ maxWidth: 230, fontSize: '0.77rem' }}>
-                        <div>{cleanFaultSummary(r.faultSummary)}</div>
-                        {r.repairReport?.actionTaken && (
-                          <div style={{ color: 'var(--green)', marginTop: 2 }}>
-                            <strong>Fix:</strong> {r.repairReport.actionTaken}
-                          </div>
-                        )}
-                      </td>
                       <td>
                         <button
                           type="button"
@@ -648,18 +647,46 @@ export default function BoardCommandCenter({
                     </tr>
                     {expandedTicket === r._id && (
                       <tr>
-                        <td colSpan={9} style={{ background: '#f8fafc', padding: 12 }}>
-                          <div style={{ fontWeight: 700, fontSize: '0.8rem', marginBottom: 6, color: 'var(--navy)' }}>
-                            Full Maintenance Audit Trail — {r.ticketCode}
-                          </div>
-                          {(r.history || []).map((h, i) => (
-                            <div key={i} style={{ fontSize: '0.77rem', marginBottom: 4 }}>
-                              <span className="mono" style={{ color: 'var(--muted)' }}>
-                                [{new Date(h.timestamp).toLocaleString()}]
-                              </span>{' '}
-                              <strong>{h.status}</strong> — {h.actorName} ({h.actorRole}): {h.note}
+                        <td colSpan={7} className="audit-cell">
+                          <div className="audit-panel">
+                            {/* When the request moved at every level */}
+                            <div>
+                              <div className="audit-sub">Stage timeline</div>
+                              {(r.history || []).length === 0 ? (
+                                <div className="audit-empty">No stage movement recorded yet.</div>
+                              ) : (
+                                <ol className="audit-steps">
+                                  {(r.history || []).map((h, i) => (
+                                    <li key={i}>
+                                      <span className="audit-stage">{h.status.replace(/_/g, ' ')}</span>
+                                      <span className="audit-time mono">{formatStageTime(h.timestamp)}</span>
+                                    </li>
+                                  ))}
+                                </ol>
+                              )}
                             </div>
-                          ))}
+
+                            {/* What the engineer actually did, as filed on submission */}
+                            <div>
+                              <div className="audit-sub">Maintenance engineer&apos;s report</div>
+                              {r.repairReport?.actionTaken ? (
+                                <dl className="audit-report">
+                                  <dt>Maintenance done</dt>
+                                  <dd>{r.repairReport.actionTaken}</dd>
+                                  <dt>Parts changed</dt>
+                                  <dd>{r.repairReport.partsReplaced || 'None'}</dd>
+                                  <dt>Repair cost</dt>
+                                  <dd>{formatRepairCost(r.repairReport.repairCost)}</dd>
+                                  <dt>Submitted on</dt>
+                                  <dd>{formatStageTime(r.repairReport.completedAt)}</dd>
+                                </dl>
+                              ) : (
+                                <div className="audit-empty">
+                                  The engineer has not submitted a repair report for this ticket yet.
+                                </div>
+                              )}
+                            </div>
+                          </div>
                         </td>
                       </tr>
                     )}

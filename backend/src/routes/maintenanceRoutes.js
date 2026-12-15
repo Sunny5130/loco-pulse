@@ -458,7 +458,7 @@ router.post(
   requireRole(ROLES.MAINTENANCE_ENGINEER),
   async (req, res) => {
     try {
-      const { rootCause, actionTaken, partsReplaced } = req.body;
+      const { rootCause, actionTaken, partsReplaced, repairCost } = req.body;
       const ticket = await MaintenanceRequest.findById(req.params.id);
       if (!ticket) return res.status(404).json({ error: 'Maintenance request not found.' });
 
@@ -477,10 +477,18 @@ router.post(
         return res.status(400).json({ error: 'Root cause and action taken are required.' });
       }
 
+      // Cost is optional, but a figure that is not a positive number is kept
+      // out of the record rather than stored as 0 or NaN.
+      const costNum = Number(repairCost);
+      const cleanCost = repairCost === '' || repairCost === null || repairCost === undefined || Number.isNaN(costNum) || costNum < 0
+        ? null
+        : Math.round(costNum);
+
       ticket.repairReport = {
         rootCause,
         actionTaken,
         partsReplaced: partsReplaced || 'None',
+        repairCost: cleanCost,
         completedAt: new Date(),
       };
       ticket.status = WORKFLOW_STATUS.REPAIR_COMPLETED;
@@ -489,7 +497,10 @@ router.post(
         actorId: req.user._id,
         actorName: req.user.name,
         actorRole: req.user.role,
-        note: `Repair completed. Root cause: ${rootCause}. Action: ${actionTaken}.`,
+        note:
+          `Repair completed. Root cause: ${rootCause}. Action: ${actionTaken}. ` +
+          `Parts replaced: ${partsReplaced || 'None'}.` +
+          (cleanCost !== null ? ` Repair cost: ₹${cleanCost.toLocaleString('en-IN')}.` : ''),
       });
 
       await ticket.save();

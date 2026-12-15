@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useMemo, useState } from 'react';
 import { api } from '../api';
-import { cleanFaultSummary, formatDetectedAt } from '../lib/faultText';
+import { cleanFaultSummary, formatDetectedAt, formatRepairCost } from '../lib/faultText';
 import { isAwaitingAssignment } from '../lib/fleet';
 import {
   AlertTriangle,
@@ -342,7 +342,8 @@ export default function SupervisorHub({
                   {ticket.status === 'AMS_APPROVED' && ticket.repairReport?.actionTaken && (
                     <div style={{ marginTop: 8, padding: '8px 10px', borderRadius: 8, background: '#dcfce7', fontSize: '0.8rem', color: '#166534' }}>
                       <strong>AMS Approved Repair:</strong> Root Cause: {ticket.repairReport.rootCause} | Action:{' '}
-                      {ticket.repairReport.actionTaken} | Parts: {ticket.repairReport.partsReplaced || 'None'}
+                      {ticket.repairReport.actionTaken} | Parts: {ticket.repairReport.partsReplaced || 'None'} | Cost:{' '}
+                      {formatRepairCost(ticket.repairReport.repairCost)}
                     </div>
                   )}
 

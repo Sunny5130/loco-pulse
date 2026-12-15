@@ -122,11 +122,13 @@ const maintenanceRequestSchema = new mongoose.Schema(
       ref: 'User',
       default: null,
     },
-    // Engineer Repair Details
+    // Engineer Repair Details — filed by the engineer when the job is submitted
     repairReport: {
       rootCause: { type: String, default: '' },
       actionTaken: { type: String, default: '' },
       partsReplaced: { type: String, default: '' },
+      // Cost of the repair in rupees; null until the engineer reports one.
+      repairCost: { type: Number, default: null },
       completedAt: { type: Date, default: null },
     },
     // Train Scheduling Info (by Railway Board Management)
