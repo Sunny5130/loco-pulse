@@ -1,6 +1,7 @@
 import { Fragment, useEffect, useMemo, useState } from 'react';
 import { api } from '../api';
 import { cleanFaultSummary, formatDetectedAt, formatRepairCost } from '../lib/faultText';
+import HealthAssessmentCard from './HealthAssessmentCard';
 import { isAwaitingAssignment } from '../lib/fleet';
 import {
   AlertTriangle,
@@ -31,6 +32,37 @@ export default function SupervisorHub({
   const [depotFilter, setDepotFilter] = useState('ALL');
   const [statusFilter, setStatusFilter] = useState('ALL');
   const [expandedTicketId, setExpandedTicketId] = useState(null);
+  const [fleetHealth, setFleetHealth] = useState({});
+
+  // Unified Health API assessment per locomotive, refreshed on its own clock:
+  // the cloud rescores independently of our ticket workflow.
+  useEffect(() => {
+    let mounted = true;
+
+    const load = () =>
+      api
+        .getFleetHealth()
+        .then((res) => {
+          if (!mounted) return;
+          const byNode = {};
+          for (const row of res?.locomotives || []) {
+            if (row?.nodeId) byNode[row.nodeId] = row;
+          }
+          setFleetHealth(byNode);
+        })
+        .catch(() => {
+          // The assessment is supplementary — a cloud outage must not take the
+          // supervisor's decision desk down with it.
+          if (mounted) setFleetHealth({});
+        });
+
+    load();
+    const timer = setInterval(load, 60_000);
+    return () => {
+      mounted = false;
+      clearInterval(timer);
+    };
+  }, []);
 
   useEffect(() => {
     let mounted = true;
@@ -298,12 +330,7 @@ export default function SupervisorHub({
               return (
                 <div
                   key={ticket._id}
-                  style={{
-                    padding: 13,
-                    borderRadius: 10,
-                    border: '1px solid var(--border)',
-                    background: ticket.status === 'AMS_APPROVED' ? '#f7fef9' : '#fcfdff',
-                  }}
+                  className={`sup-ticket-card ${ticket.status === 'AMS_APPROVED' ? 'approved' : ''}`}
                 >
                   <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', gap: 8 }}>
                     <div>
@@ -338,6 +365,9 @@ export default function SupervisorHub({
                       </div>
                     </div>
                   </div>
+
+                  {/* Cloud health assessment for this locomotive (UHA 2.1.1) */}
+                  <HealthAssessmentCard health={fleetHealth[ticket.nodeId]} nodeId={ticket.nodeId} />
 
                   {ticket.status === 'AMS_APPROVED' && ticket.repairReport?.actionTaken && (
                     <div style={{ marginTop: 8, padding: '8px 10px', borderRadius: 8, background: '#dcfce7', fontSize: '0.8rem', color: '#166534' }}>

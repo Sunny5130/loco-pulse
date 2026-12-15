@@ -875,3 +875,39 @@ export function getAwsCloudStatus() {
     totalAlertsCount: lastAlertsSummary?.totalAlerts ?? 0,
   };
 }
+
+/* ---------------------------------------------------------------------- *
+ * Unified Health API (contract 2.1.1)
+ *
+ * One health index per locomotive, scored on the cloud from the latest valid
+ * observations. The dashboard token stays here on the server — the contract
+ * is explicit that it must not reach browser code — so the frontend reads
+ * these through /api/health/*.
+ * ---------------------------------------------------------------------- */
+
+const UHA_CACHE_MS = 30_000;
+let fleetHealthCache = { at: 0, data: null };
+const locoHealthCache = new Map();
+
+/** Fleet-wide health assessment, cached briefly so many open dashboards
+ *  do not each hit the cloud. */
+export async function fetchUnifiedFleetHealth(force = false) {
+  if (!force && fleetHealthCache.data && Date.now() - fleetHealthCache.at < UHA_CACHE_MS) {
+    return fleetHealthCache.data;
+  }
+  const data = await awsGet('/health/fleet');
+  fleetHealthCache = { at: Date.now(), data };
+  return data;
+}
+
+/** Full assessment for one locomotive, by local node id (LOCO-05) or AWS id. */
+export async function fetchUnifiedLocoHealth(nodeId, force = false) {
+  const awsId = toAwsLocoId(nodeId);
+  const cached = locoHealthCache.get(awsId);
+  if (!force && cached && Date.now() - cached.at < UHA_CACHE_MS) {
+    return cached.data;
+  }
+  const data = await awsGet(`/health/${encodeURIComponent(awsId)}`);
+  locoHealthCache.set(awsId, { at: Date.now(), data });
+  return data;
+}

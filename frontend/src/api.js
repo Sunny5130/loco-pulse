@@ -148,6 +148,11 @@ export const api = {
   scheduleTrain: (id, body) =>
     request(`/maintenance/${id}/schedule-train`, { method: 'POST', body: JSON.stringify(body) }),
 
+  // Unified Health API (contract 2.1.1), read through the server-side proxy
+  // so the dashboard token never reaches browser code.
+  getFleetHealth: () => request('/health/fleet'),
+  getLocoHealth: (nodeId) => request(`/health/${encodeURIComponent(nodeId)}`),
+
   getChatChannels: () => request('/chat/channels'),
   getChatThreads: () => request('/chat/threads'),
   getChatMessages: (requestId, channel) =>

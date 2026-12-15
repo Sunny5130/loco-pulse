@@ -3385,3 +3385,281 @@ input, select, textarea {
 @media (max-width: 780px) {
   .audit-panel { grid-template-columns: 1fr; }
 }
+
+/* =========================================================
+   Unified Health API — locomotive health assessment card
+   ========================================================= */
+.uha-card {
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: #fff;
+  overflow: hidden;
+  margin-top: 10px;
+}
+
+.uha-card.crit { border-color: #fecaca; }
+.uha-card.warn { border-color: #fde68a; }
+.uha-card.ok { border-color: #bbf7d0; }
+
+.uha-head {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 9px 14px;
+  border-bottom: 1px solid var(--border);
+  background: #f8fafc;
+  color: var(--navy);
+}
+
+.uha-head-id {
+  font-weight: 800;
+  font-size: 0.95rem;
+  letter-spacing: 0.01em;
+}
+
+.uha-head-sep {
+  width: 1px;
+  height: 15px;
+  background: #cbd5e1;
+}
+
+.uha-head-title {
+  font-size: 0.82rem;
+  font-weight: 700;
+  color: var(--muted);
+}
+
+.uha-rank {
+  margin-left: auto;
+  font-size: 0.72rem;
+  font-weight: 700;
+  color: var(--muted);
+}
+
+.uha-body {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 18px;
+  padding: 14px;
+}
+
+/* ---- score ring ---- */
+.uha-score {
+  position: relative;
+  flex-shrink: 0;
+  width: 104px;
+  height: 104px;
+}
+
+.uha-score-text {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+}
+
+.uha-score-value {
+  font-size: 1.55rem;
+  font-weight: 800;
+  line-height: 1;
+  color: var(--navy);
+}
+
+.uha-score-max {
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: var(--muted);
+}
+
+.uha-score-label {
+  font-size: 0.66rem;
+  font-weight: 700;
+  color: var(--muted);
+  margin-top: 3px;
+}
+
+.uha-card.crit .uha-ring-fill { stroke: var(--red); }
+.uha-card.warn .uha-ring-fill { stroke: var(--amber); }
+.uha-card.ok .uha-ring-fill { stroke: var(--green); }
+.uha-card.unknown .uha-ring-fill { stroke: #94a3b8; }
+
+.uha-card.crit .uha-score-value { color: var(--red); }
+.uha-card.warn .uha-score-value { color: #b45309; }
+.uha-card.ok .uha-score-value { color: #15803d; }
+
+/* ---- facts ---- */
+.uha-facts {
+  flex: 1 1 340px;
+  min-width: 280px;
+}
+
+.uha-fact-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px;
+}
+
+.uha-fact-row.bordered {
+  border-top: 1px solid var(--border);
+  margin-top: 11px;
+  padding-top: 11px;
+}
+
+.uha-fact {
+  flex: 1 1 160px;
+  min-width: 150px;
+}
+
+.uha-fact.inline {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+}
+
+.uha-fact-icon {
+  color: #94a3b8;
+  flex-shrink: 0;
+  margin-top: 2px;
+}
+
+.uha-fact-label {
+  font-size: 0.72rem;
+  font-weight: 700;
+  color: var(--muted);
+  margin-bottom: 4px;
+}
+
+.uha-fact-value {
+  font-size: 0.9rem;
+  font-weight: 700;
+  color: var(--navy);
+}
+
+.uha-fact-value.crit { color: var(--red); }
+.uha-fact-value.warn { color: #b45309; }
+
+.uha-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  width: 100%;
+  padding: 9px 12px;
+  border-radius: 9px;
+  font-size: 0.92rem;
+  font-weight: 800;
+  letter-spacing: 0.01em;
+}
+
+.uha-pill.crit { background: #fee2e2; color: var(--red); }
+.uha-pill.warn { background: #fef3c7; color: #b45309; }
+.uha-pill.ok { background: #dcfce7; color: #15803d; }
+.uha-pill.info { background: #e0edff; color: #1d4ed8; }
+.uha-pill.unknown { background: #f1f5f9; color: #64748b; }
+
+/* ---- recommended action ---- */
+.uha-action {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  margin: 0 14px 14px;
+  padding: 11px 13px;
+  border-radius: 10px;
+  border-left: 3px solid #cbd5e1;
+  background: #f8fafc;
+}
+
+.uha-action.crit { background: #fef2f2; border-left-color: var(--red); color: var(--red); }
+.uha-action.warn { background: #fffbeb; border-left-color: var(--amber); color: #b45309; }
+.uha-action.ok { background: #f0fdf4; border-left-color: var(--green); color: #15803d; }
+
+.uha-action svg { flex-shrink: 0; margin-top: 2px; }
+
+.uha-action-text {
+  font-size: 0.88rem;
+  font-weight: 700;
+  color: var(--text);
+}
+
+/* ---- footer ---- */
+.uha-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 16px;
+  padding: 9px 14px;
+  border-top: 1px solid var(--border);
+  background: #f8fafc;
+  font-size: 0.76rem;
+  color: var(--muted);
+}
+
+.uha-foot-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.uha-chip {
+  font-size: 0.68rem;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  border-radius: 6px;
+  padding: 2px 8px;
+}
+
+.uha-chip.ok { background: #dcfce7; color: #15803d; }
+.uha-chip.warn { background: #fef3c7; color: #b45309; }
+.uha-chip.unknown { background: #f1f5f9; color: #64748b; }
+
+.uha-card.compact .uha-body { padding: 11px; gap: 14px; }
+.uha-card.compact .uha-score { width: 86px; height: 86px; }
+.uha-card.compact .uha-score-value { font-size: 1.3rem; }
+
+@media (max-width: 620px) {
+  .uha-body { gap: 12px; }
+  .uha-fact-row { gap: 10px; }
+}
+
+/* a 3-digit or decimal index needs to fit inside the ring */
+.uha-score-value.long { font-size: 1.12rem; }
+.uha-score-value.long .uha-score-max { font-size: 0.66rem; }
+
+/* =========================================================
+   Supervisor Decision Desk — one card per locomotive fault
+   ========================================================= */
+.sup-ticket-card {
+  padding: 13px;
+  border-radius: 11px;
+  border: 1px solid #ccd7e4;
+  background: #e8eef6;
+  transition: background 0.18s ease, border-color 0.18s ease, box-shadow 0.18s ease,
+    transform 0.18s ease;
+}
+
+/* a clearly lighter face on hover, so the card under the cursor lifts out of
+   the stack instead of merely tinting */
+.sup-ticket-card:hover {
+  background: #ffffff;
+  border-color: var(--blue);
+  box-shadow: 0 12px 28px rgba(15, 23, 42, 0.18);
+  transform: translateY(-3px);
+}
+
+.sup-ticket-card.approved {
+  background: #dcf4e7;
+  border-color: #9fe3bb;
+}
+
+.sup-ticket-card.approved:hover {
+  background: #ffffff;
+  border-color: var(--green);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sup-ticket-card:hover { transform: none; }
+}

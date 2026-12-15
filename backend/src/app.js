@@ -12,6 +12,7 @@ import telemetryRoutes from './routes/telemetryRoutes.js';
 import maintenanceRoutes from './routes/maintenanceRoutes.js';
 import scheduleRoutes from './routes/scheduleRoutes.js';
 import chatRoutes from './routes/chatRoutes.js';
+import healthRoutes from './routes/healthRoutes.js';
 
 const app = express();
 
@@ -95,6 +96,7 @@ app.use('/api/telemetry', telemetryRoutes);
 app.use('/api/maintenance', maintenanceRoutes);
 app.use('/api/schedules', scheduleRoutes);
 app.use('/api/chat', chatRoutes);
+app.use('/api/health', healthRoutes);
 
 // Body-parser failures (oversized upload, malformed JSON) otherwise surface as
 // an empty response, which the UI cannot explain to the user.
