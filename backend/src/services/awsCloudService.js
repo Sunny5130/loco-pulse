@@ -66,7 +66,7 @@ function getBaseUrl() {
   return (process.env.AWS_API_BASE_URL || '').replace(/\/+$/, '');
 }
 
-function awsGet(path) {
+function awsGet(path, timeoutMs = AWS_REQ_TIMEOUT_MS) {
   if (authInvalid) {
     const err = new Error('AWS Dashboard token rejected (401). Update AWS_DASHBOARD_TOKEN.');
     err.status = 401;
@@ -87,7 +87,7 @@ function awsGet(path) {
         method: 'GET',
         agent: awsHttpsAgent,
         family: 4,
-        timeout: AWS_REQ_TIMEOUT_MS,
+        timeout: timeoutMs,
         headers: {
           Authorization: `Bearer ${token}`,
           Accept: 'application/json',
@@ -126,7 +126,7 @@ function awsGet(path) {
     );
 
     req.on('timeout', () => {
-      req.destroy(new Error(`AWS API ${path} timed out after ${AWS_REQ_TIMEOUT_MS / 1000}s`));
+      req.destroy(new Error(`AWS API ${path} timed out after ${timeoutMs / 1000}s`));
     });
     req.on('error', (err) => {
       reject(err);
@@ -885,19 +885,112 @@ export function getAwsCloudStatus() {
  * these through /api/health/*.
  * ---------------------------------------------------------------------- */
 
-const UHA_CACHE_MS = 30_000;
+/**
+ * The fleet assessment is scored on request and takes 12-15s upstream, well
+ * past the per-call budget the sync loop uses. It is given its own timeout and
+ * a cache long enough that a dashboard refresh almost never waits on it: the
+ * cloud only rescores every few minutes, and data_status reports the age.
+ */
+const UHA_TIMEOUT_MS = 25_000;
+const UHA_CACHE_MS = 5 * 60_000;
+// A serverless invocation has far less time than a long-lived server, so there
+// the fleet endpoint only gets a short try before we assemble the same view
+// from the per-locomotive endpoints, which answer in ~3s each and run in
+// parallel.
+const FLEET_BUDGET_MS = process.env.VERCEL ? 6_000 : UHA_TIMEOUT_MS;
+const DETAIL_TIMEOUT_MS = process.env.VERCEL ? 7_000 : 15_000;
 let fleetHealthCache = { at: 0, data: null };
 const locoHealthCache = new Map();
 
-/** Fleet-wide health assessment, cached briefly so many open dashboards
- *  do not each hit the cloud. */
+/** Same fleet shape, assembled from the five per-locomotive assessments. */
+async function buildFleetFromDetails() {
+  const results = await Promise.allSettled(
+    AWS_LOCO_IDS.map((id) => awsGet(`/health/${id}`, DETAIL_TIMEOUT_MS))
+  );
+
+  const summary = { total: 0, healthy: 0, warning: 0, critical: 0, unknown: 0 };
+  const locomotives = [];
+  let version = '2.1.1';
+
+  for (const result of results) {
+    if (result.status !== 'fulfilled') continue;
+    const detail = result.value;
+    const h = detail.health || {};
+    const m = detail.maintenance || {};
+    version = detail.assessment_version || version;
+
+    const status = String(h.status || h.current_status || 'UNKNOWN').toUpperCase();
+    summary.total += 1;
+    if (status === 'HEALTHY' || status === 'NORMAL') summary.healthy += 1;
+    else if (status === 'WARNING') summary.warning += 1;
+    else if (status === 'CRITICAL') summary.critical += 1;
+    else summary.unknown += 1;
+
+    locomotives.push({
+      locomotive_id: detail.locomotive_id,
+      health_score: typeof h.score === 'number' ? h.score : null,
+      current_status: status,
+      score_status: h.score_status || 'AVAILABLE',
+      maintenance_priority: m.priority || 'MONITORING_REQUIRED',
+      primary_issue: m.primary_issue ?? null,
+      affected_subsystem: m.affected_subsystem ?? h.primary_affected_subsystem ?? null,
+      assessment_coverage_percent: h.assessment_coverage_percent ?? null,
+      data_status: h.data_status || 'UNKNOWN',
+      condition_basis: h.condition_basis || null,
+      last_updated: h.last_updated || detail.assessed_at || null,
+      recommended_action: (m.recommended_actions || [])[0] || null,
+      predictive_alert_count: (detail.predictive_insights || []).length,
+    });
+  }
+
+  if (!locomotives.length) {
+    throw new Error('No locomotive assessments could be fetched.');
+  }
+
+  return {
+    assessment_version: version,
+    fleet_summary: summary,
+    locomotives,
+    assembled_from: 'per_locomotive_assessments',
+  };
+}
+
+/** Fleet-wide health assessment, cached so many open dashboards do not each
+ *  pay the upstream scoring cost. A failed refresh falls back to the last good
+ *  payload rather than blanking the cards. */
 export async function fetchUnifiedFleetHealth(force = false) {
   if (!force && fleetHealthCache.data && Date.now() - fleetHealthCache.at < UHA_CACHE_MS) {
     return fleetHealthCache.data;
   }
-  const data = await awsGet('/health/fleet');
-  fleetHealthCache = { at: Date.now(), data };
-  return data;
+  // The fleet endpoint is authoritative (it carries maintenance_rank), but it
+  // scores on request and runs ~15s. A serverless invocation cannot wait that
+  // long, so there we assemble the view from the per-locomotive endpoints
+  // first and keep the fleet call as the fallback.
+  const fromFleet = () => awsGet('/health/fleet', FLEET_BUDGET_MS);
+  const strategies = process.env.VERCEL
+    ? [buildFleetFromDetails, fromFleet]
+    : [fromFleet, buildFleetFromDetails];
+
+  let firstError = null;
+  for (const strategy of strategies) {
+    try {
+      const data = await strategy();
+      fleetHealthCache = { at: Date.now(), data };
+      return data;
+    } catch (err) {
+      if (!firstError) firstError = err;
+      if (err.status === 401) break; // a rejected token will not pass either way
+    }
+  }
+
+  if (fleetHealthCache.data) {
+    return {
+      ...fleetHealthCache.data,
+      served_from_cache: true,
+      cache_age_ms: Date.now() - fleetHealthCache.at,
+    };
+  }
+  throw firstError;
 }
 
 /** Full assessment for one locomotive, by local node id (LOCO-05) or AWS id. */
@@ -907,7 +1000,14 @@ export async function fetchUnifiedLocoHealth(nodeId, force = false) {
   if (!force && cached && Date.now() - cached.at < UHA_CACHE_MS) {
     return cached.data;
   }
-  const data = await awsGet(`/health/${encodeURIComponent(awsId)}`);
-  locoHealthCache.set(awsId, { at: Date.now(), data });
-  return data;
+  try {
+    const data = await awsGet(`/health/${encodeURIComponent(awsId)}`, UHA_TIMEOUT_MS);
+    locoHealthCache.set(awsId, { at: Date.now(), data });
+    return data;
+  } catch (err) {
+    if (cached?.data) {
+      return { ...cached.data, served_from_cache: true, cache_age_ms: Date.now() - cached.at };
+    }
+    throw err;
+  }
 }
