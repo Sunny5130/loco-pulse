@@ -33,6 +33,7 @@ export default function SupervisorHub({
   const [statusFilter, setStatusFilter] = useState('ALL');
   const [expandedTicketId, setExpandedTicketId] = useState(null);
   const [fleetHealth, setFleetHealth] = useState({});
+  const [healthError, setHealthError] = useState('');
 
   // Unified Health API assessment per locomotive, refreshed on its own clock:
   // the cloud rescores independently of our ticket workflow.
@@ -49,11 +50,15 @@ export default function SupervisorHub({
             if (row?.nodeId) byNode[row.nodeId] = row;
           }
           setFleetHealth(byNode);
+          setHealthError('');
         })
-        .catch(() => {
+        .catch((err) => {
           // The assessment is supplementary — a cloud outage must not take the
-          // supervisor's decision desk down with it.
-          if (mounted) setFleetHealth({});
+          // supervisor's decision desk down with it. But say so once, rather
+          // than letting the cards vanish without explanation.
+          if (!mounted) return;
+          setFleetHealth({});
+          setHealthError(err?.message || 'Health assessment service unreachable.');
         });
 
     load();
@@ -312,6 +317,22 @@ export default function SupervisorHub({
         </div>
 
         {actionFeedback && <div className="alert-banner alert-info">{actionFeedback}</div>}
+
+        {healthError && actionableTickets.length > 0 && (
+          <div
+            style={{
+              marginBottom: 10,
+              padding: '8px 12px',
+              borderRadius: 8,
+              background: '#fffbeb',
+              border: '1px solid #fde68a',
+              color: '#92400e',
+              fontSize: '0.78rem',
+            }}
+          >
+            Cloud health assessment unavailable on this server — showing ticket data only. ({healthError})
+          </div>
+        )}
 
         {actionableTickets.length === 0 ? (
           <div style={{ padding: 16, borderRadius: 8, background: '#f8fafc', color: 'var(--muted)', fontSize: '0.84rem' }}>
