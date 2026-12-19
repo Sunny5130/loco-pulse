@@ -586,6 +586,15 @@ MQTT Topic: locopulse/LOCO-01/traction_motor`}</pre>
                   ? new Date(selectedSubState.lastUpdatedAt).toLocaleTimeString()
                   : 'Syncing…'}
               </strong>
+              {selectedSubState.lastUpdatedAt && (
+                <div style={{ color: 'var(--navy)', fontWeight: 600 }}>
+                  {new Date(selectedSubState.lastUpdatedAt).toLocaleDateString([], {
+                    day: '2-digit',
+                    month: 'short',
+                    year: 'numeric',
+                  })}
+                </div>
+              )}
             </div>
           </div>
 

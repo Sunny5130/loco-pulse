@@ -10,6 +10,7 @@ import DepotAndEngineerHub from './components/DepotAndEngineerHub';
 import DepotWorkQueue from './components/DepotWorkQueue';
 import MaintenanceCostPanel from './components/MaintenanceCostPanel';
 import ProfilePanel from './components/ProfilePanel';
+import RoleGuide from './components/RoleGuide';
 import Avatar from './components/Avatar';
 import ChatPanel from './components/ChatPanel';
 import {
@@ -371,6 +372,9 @@ export default function App() {
   // State Maintenance Supervisors work from request tickets, not from the live
   // zone-wide telemetry console, so the fleet diagnostics tab is hidden for them.
   const canViewFleetTab = user.role !== 'MAINTENANCE_SUPERVISOR';
+  // Railway Board Management opens the fleet console from its profile page, so
+  // the nav bar stays free of it for that role.
+  const showFleetNavTab = canViewFleetTab && user.role !== 'RAILWAY_BOARD';
   const canViewSchedulingTab = user.role === 'RAILWAY_BOARD';
   // Maintenance spend is a Board-level question: which zone, depot and
   // locomotive the money went on.
@@ -473,18 +477,14 @@ export default function App() {
           >
             <LayoutDashboard size={15} /> {overviewLabel}
           </button>
-          {canViewFleetTab && (
+          {showFleetNavTab && (
             <button
               type="button"
               className={`nav-tab ${effectiveTab === 'telemetry' ? 'active' : ''}`}
               onClick={() => setActiveTab('telemetry')}
             >
               <Activity size={15} />{' '}
-              {user.role === 'RAILWAY_BOARD'
-                ? 'All Fleet'
-                : user.role === 'MAINTENANCE_ENGINEER'
-                ? 'Assigned Train Data'
-                : 'Depot Telemetry'}
+              {user.role === 'MAINTENANCE_ENGINEER' ? 'Assigned Train Data' : 'Depot Telemetry'}
             </button>
           )}
           {canViewRepairsTab && (
@@ -618,6 +618,7 @@ export default function App() {
             locomotives={locomotives}
             requests={requests}
             onRefresh={loadDashboardData}
+            onNavigateTab={setActiveTab}
           />
         )}
 
@@ -690,10 +691,16 @@ export default function App() {
           />
         )}
 
+        {effectiveTab === 'guide' && (
+          <RoleGuide user={user} config={config} onBack={() => setActiveTab('overview')} />
+        )}
+
         {effectiveTab === 'profile' && (
           <ProfilePanel
             user={user}
             config={config}
+            fleetCount={locomotives.length}
+            onOpenFleet={user.role === 'RAILWAY_BOARD' ? () => setActiveTab('telemetry') : null}
             onUserUpdated={(updated) => setUser((prev) => ({ ...prev, ...updated }))}
           />
         )}

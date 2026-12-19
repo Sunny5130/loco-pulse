@@ -1,4 +1,4 @@
-import { ArrowLeft, CheckCircle2, ListOrdered, Workflow } from 'lucide-react';
+import { ArrowLeft, CheckCircle2, Eye, ListOrdered, Workflow } from 'lucide-react';
 
 /**
  * Full "what my role does" reference. The dashboards link here instead of
@@ -11,10 +11,16 @@ const ROLE_GUIDES = {
     summary:
       'You hold single-man national oversight of every Indian Railway zone on LocoPulse.',
     duties: [
-      'Monitor live fleet health across all zones from the Board Command dashboard.',
-      'Review maintenance load, critical alerts and zone-wise fleet breakdowns.',
+      'Read zone-wise counts only: total, running, in maintenance, critical and ready-to-schedule locomotives.',
+      'Review the national maintenance load and the record trail of every ticket raised across India.',
       'Accept locomotives cleared by State Supervisors and send them to the IRCTC scheduling team.',
       'Download the zone PDF report for any single zone or the whole national fleet.',
+      'Track maintenance spend by zone, depot and locomotive.',
+    ],
+    limits: [
+      'You do not work on live component health. Sensor readings for traction motor, gearbox, transformer, cooling and braking systems are not part of your job.',
+      'A fault reaches you only as a ticket with its severity and status — never as raw telemetry.',
+      'Diagnosing which part failed, and why, belongs to the depot engineers under the State Supervisor.',
     ],
     flow: [
       'A fault is detected automatically from live telemetry.',
@@ -30,11 +36,16 @@ const ROLE_GUIDES = {
     summary:
       'You are the single supervisor for your state and control every fault ticket raised in it.',
     duties: [
-      'Watch live health for all locomotives running in your zone.',
+      'Follow the live tracking of every maintenance request raised in your state, stage by stage.',
       'Reserve newly detected faults and dispatch each one to the right workshop depot.',
       'Balance workload across your Assistant Maintenance Supervisors before assigning.',
       'Verify AMS-approved repairs and forward cleared trains to the Railway Board.',
       'Export the zone maintenance and depot audit log as a PDF.',
+    ],
+    limits: [
+      'You do not see the fleet telemetry console, and component-level sensor health is not shown to you.',
+      'A fault arrives as a ready-made ticket: locomotive, subsystem, severity and summary — not as live readings.',
+      'What you follow live is the request itself — who holds it, which stage it is at and how long it has been there.',
     ],
     flow: [
       'Telemetry raises a fault inside your state.',
@@ -52,7 +63,8 @@ const ROLE_GUIDES = {
     duties: [
       'Receive fault tickets dispatched to your depot by the State Supervisor.',
       'Assign each ticket to the engineer whose specialty matches the faulty subsystem.',
-      'Track active jobs, engineer workload and depot turnaround.',
+      'Follow the live tracking of every request you handed to an engineer — assigned, in repair, completed.',
+      'Track active jobs, engineer workload and depot turnaround from the engineer & repair history page.',
       'Review completed repairs, then approve them or return them for rework.',
       'Discuss any ticket with the State Supervisor above you or the engineer below you.',
     ],
@@ -61,6 +73,11 @@ const ROLE_GUIDES = {
       'You assign it to a matching specialty engineer.',
       'The engineer starts the repair and logs the outcome.',
       'You review it, then approve and forward it to the State Supervisor.',
+    ],
+    limits: [
+      'Component health is visible to you, but only for the locomotives sent to your depot.',
+      'Trains in other depots or other states are outside your view.',
+      'You do not schedule trains with IRCTC — that stays with the Railway Board.',
     ],
   },
   MAINTENANCE_ENGINEER: {
@@ -80,6 +97,11 @@ const ROLE_GUIDES = {
       'You start the repair work.',
       'You log the completed repair with root cause and action taken.',
       'The AMS approves it, or returns it to you for rework.',
+    ],
+    limits: [
+      'You see live component readings only for the locomotives assigned to you.',
+      'Tickets outside your specialty, and other depots, are not shown to you.',
+      'You cannot close a ticket yourself — the AMS approves your submitted repair.',
     ],
   },
 };
@@ -139,6 +161,19 @@ export default function RoleGuide({ user, config, onBack }) {
           </ol>
         </div>
       </div>
+
+      {guide.limits?.length > 0 && (
+        <div className="card animate-in stagger-3" style={{ borderLeft: '5px solid var(--amber)' }}>
+          <h3 className="guide-heading">
+            <Eye size={19} /> What you can and cannot see
+          </h3>
+          <ul className="guide-list">
+            {guide.limits.map((l) => (
+              <li key={l}>{l}</li>
+            ))}
+          </ul>
+        </div>
+      )}
 
       <div className="card animate-in stagger-3">
         <h3 className="guide-heading">

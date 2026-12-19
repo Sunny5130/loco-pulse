@@ -14,11 +14,12 @@ import {
   Mail,
   MapPin,
   ShieldCheck,
+  Train,
   User as UserIcon,
   Wrench,
 } from 'lucide-react';
 
-export default function ProfilePanel({ user, config, onUserUpdated }) {
+export default function ProfilePanel({ user, config, fleetCount = 0, onOpenFleet, onUserUpdated }) {
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
@@ -289,8 +290,45 @@ export default function ProfilePanel({ user, config, onUserUpdated }) {
         </div>
       </div>
 
+      {/* Fleet console shortcut — the Board reaches it from here, not the nav bar */}
+      {onOpenFleet && (
+        <div className="card animate-in stagger-2">
+          <div
+            style={{
+              display: 'flex',
+              flexWrap: 'wrap',
+              justifyContent: 'space-between',
+              alignItems: 'center',
+              gap: 12,
+            }}
+          >
+            <div>
+              <h3
+                style={{
+                  margin: '0 0 4px',
+                  fontSize: '1.02rem',
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 8,
+                  color: 'var(--navy)',
+                }}
+              >
+                <Train size={19} /> All Fleet
+              </h3>
+              <div style={{ fontSize: '0.8rem', color: 'var(--muted)' }}>
+                Open the All-India live train health check console with every monitored locomotive.
+              </div>
+            </div>
+
+            <button type="button" className="btn btn-primary" onClick={onOpenFleet}>
+              <Train size={15} /> All Fleet ({fleetCount})
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Change password — the only self-service action */}
-      <form className="card animate-in stagger-2 profile-password-card" onSubmit={handleChangePassword}>
+      <form className="card animate-in stagger-3 profile-password-card" onSubmit={handleChangePassword}>
         <h3
           style={{
             margin: '0 0 4px',

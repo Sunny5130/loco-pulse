@@ -13,6 +13,7 @@ import {
   ChevronUp,
   ClipboardCheck,
   Cpu,
+  HelpCircle,
   History,
   Train,
   Users,
@@ -42,6 +43,8 @@ export default function DepotAndEngineerHub({
 }) {
   const isAms = user.role === 'ASSISTANT_SUPERVISOR';
   const isEng = user.role === 'MAINTENANCE_ENGINEER';
+  // 'dashboard' = depot/fleet hub, 'engineers' = the AMS engineer & repair-history page.
+  const [view, setView] = useState('dashboard');
 
   const [depotEngineers, setDepotEngineers] = useState([]);
   const [expandedEngId, setExpandedEngId] = useState(null);
@@ -172,8 +175,143 @@ export default function DepotAndEngineerHub({
     );
   }
 
+  // ── Page 2 (AMS): depot engineers & their repair history ───────────────
+  if (isAms && view === 'engineers') {
+    return (
+      <div className="animate-in" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+        <button type="button" className="guide-back" onClick={() => setView('dashboard')}>
+          <ArrowLeft size={17} /> Back to Depot &amp; Fleet
+        </button>
+
+        <div className="card animate-in">
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8, marginBottom: 12 }}>
+            <div>
+              <h3 style={{ margin: 0, color: 'var(--navy)', display: 'flex', alignItems: 'center', gap: 8 }}>
+                <Users size={19} /> My Depot Maintenance Engineers & Repair History (
+                {visibleEngineers.length})
+              </h3>
+              <div style={{ fontSize: '0.8rem', color: 'var(--muted)' }}>
+                Specialists stationed at {user.depot} with active assignments and historical repair logs.
+              </div>
+            </div>
+
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+              <select
+                className="form-control"
+                style={{ width: 'auto', padding: '6px 10px', fontSize: '0.82rem' }}
+                value={specialtyFilter}
+                onChange={(e) => setSpecialtyFilter(e.target.value)}
+              >
+                <option value="ALL">All Specialties</option>
+                {Object.entries(config?.specialtyLabels || {}).map(([key, label]) => (
+                  <option key={key} value={key}>
+                    {label}
+                  </option>
+                ))}
+              </select>
+
+              <select
+                className="form-control"
+                style={{ width: 'auto', padding: '6px 10px', fontSize: '0.82rem' }}
+                value={historyFilter}
+                onChange={(e) => setHistoryFilter(e.target.value)}
+              >
+                <option value="ALL">All Repairs</option>
+                <option value="ACTIVE">Active Repairs</option>
+                <option value="COMPLETED">Completed Repairs</option>
+              </select>
+            </div>
+          </div>
+
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+            {visibleEngineers.length === 0 && (
+              <div style={{ padding: 18, textAlign: 'center', color: 'var(--muted)', fontSize: '0.84rem' }}>
+                No engineers match this filter at {user.depot}.
+              </div>
+            )}
+            {visibleEngineers.map((eng) => {
+              const st = eng.engineerStats || {};
+              const hist = filterHistory(st.repairHistory);
+              const isOpen = expandedEngId === eng._id;
+              return (
+                <div key={eng._id} style={{ border: '1px solid var(--border)', borderRadius: 10, padding: 12 }}>
+                  <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                    <div>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                        <strong style={{ color: 'var(--navy)' }}>{eng.name}</strong>
+                        <span className="status-badge status-INFO">
+                          {config?.specialtyLabels?.[eng.specialty] || eng.specialty}
+                        </span>
+                      </div>
+                      <div style={{ fontSize: '0.76rem', color: 'var(--muted)', marginTop: 2 }}>
+                        ID: {eng.employeeId} • {eng.email}
+                      </div>
+                    </div>
+                    <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+                      <span className="status-badge status-WARNING">{st.activeJobsCount || 0} Active</span>
+                      <span className="status-badge status-NORMAL">{st.completedRepairsCount || 0} Completed</span>
+                      <button
+                        type="button"
+                        className="btn btn-outline btn-sm"
+                        onClick={() => setExpandedEngId(isOpen ? null : eng._id)}
+                      >
+                        <History size={14} /> History ({hist.length})
+                        {isOpen ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
+                      </button>
+                    </div>
+                  </div>
+
+                  {isOpen && (
+                    <div style={{ marginTop: 10, paddingTop: 10, borderTop: '1px solid var(--border)' }}>
+                      {hist.length === 0 ? (
+                        <div style={{ fontSize: '0.8rem', color: 'var(--muted)' }}>
+                          {historyFilter === 'ALL'
+                            ? 'No repairs logged yet.'
+                            : 'No repairs match this filter.'}
+                        </div>
+                      ) : (
+                        hist.map((h) => (
+                          <div key={h.ticketId} style={{ fontSize: '0.78rem', padding: '6px 0', borderBottom: '1px dashed #e2e8f0' }}>
+                            <strong className="mono">{h.ticketCode}</strong> • {h.locomotiveName} •{' '}
+                            <span className={`status-badge status-${h.status}`}>{h.status.replace(/_/g, ' ')}</span>
+                            {h.repairReport?.actionTaken && (
+                              <div style={{ color: 'var(--green)', marginTop: 2 }}>
+                                Root Cause: {h.repairReport.rootCause} | Action: {h.repairReport.actionTaken}
+                              </div>
+                            )}
+                          </div>
+                        ))
+                      )}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
+      {/* One-line page headline */}
+      <div className="page-headline animate-in">
+        <h2 className="page-headline-title">
+          <Train size={18} /> {isAms ? `${user.depot} — Depot Command` : 'My Repair Workbench'}
+        </h2>
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+          <button type="button" className="btn btn-outline btn-sm" onClick={() => onNavigateTab?.('guide')}>
+            <HelpCircle size={15} /> How it works?
+          </button>
+          {isAms && (
+            <button type="button" className="btn btn-outline btn-sm" onClick={() => setView('engineers')}>
+              <Users size={15} /> My Depot Engineers &amp; Repair History
+            </button>
+          )}
+        </div>
+      </div>
+
       {/* Role KPI Cards */}
       {isAms ? (
         <div className="grid-4">
@@ -295,115 +433,6 @@ export default function DepotAndEngineerHub({
       )}
 
       {/* Role-Specific Bottom Section: Depot Engineers (for AMS) OR Personal Repair History (for Engineer) */}
-      {isAms && (
-        <div className="card animate-in">
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8, marginBottom: 12 }}>
-            <div>
-              <h3 style={{ margin: 0, color: 'var(--navy)', display: 'flex', alignItems: 'center', gap: 8 }}>
-                <Users size={19} /> My Depot Maintenance Engineers & Repair History (
-                {visibleEngineers.length})
-              </h3>
-              <div style={{ fontSize: '0.8rem', color: 'var(--muted)' }}>
-                Specialists stationed at {user.depot} with active assignments and historical repair logs.
-              </div>
-            </div>
-
-            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
-              <select
-                className="form-control"
-                style={{ width: 'auto', padding: '6px 10px', fontSize: '0.82rem' }}
-                value={specialtyFilter}
-                onChange={(e) => setSpecialtyFilter(e.target.value)}
-              >
-                <option value="ALL">All Specialties</option>
-                {Object.entries(config?.specialtyLabels || {}).map(([key, label]) => (
-                  <option key={key} value={key}>
-                    {label}
-                  </option>
-                ))}
-              </select>
-
-              <select
-                className="form-control"
-                style={{ width: 'auto', padding: '6px 10px', fontSize: '0.82rem' }}
-                value={historyFilter}
-                onChange={(e) => setHistoryFilter(e.target.value)}
-              >
-                <option value="ALL">All Repairs</option>
-                <option value="ACTIVE">Active Repairs</option>
-                <option value="COMPLETED">Completed Repairs</option>
-              </select>
-            </div>
-          </div>
-
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-            {visibleEngineers.length === 0 && (
-              <div style={{ padding: 18, textAlign: 'center', color: 'var(--muted)', fontSize: '0.84rem' }}>
-                No engineers match this filter at {user.depot}.
-              </div>
-            )}
-            {visibleEngineers.map((eng) => {
-              const st = eng.engineerStats || {};
-              const hist = filterHistory(st.repairHistory);
-              const isOpen = expandedEngId === eng._id;
-              return (
-                <div key={eng._id} style={{ border: '1px solid var(--border)', borderRadius: 10, padding: 12 }}>
-                  <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
-                    <div>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                        <strong style={{ color: 'var(--navy)' }}>{eng.name}</strong>
-                        <span className="status-badge status-INFO">
-                          {config?.specialtyLabels?.[eng.specialty] || eng.specialty}
-                        </span>
-                      </div>
-                      <div style={{ fontSize: '0.76rem', color: 'var(--muted)', marginTop: 2 }}>
-                        ID: {eng.employeeId} • {eng.email}
-                      </div>
-                    </div>
-                    <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-                      <span className="status-badge status-WARNING">{st.activeJobsCount || 0} Active</span>
-                      <span className="status-badge status-NORMAL">{st.completedRepairsCount || 0} Completed</span>
-                      <button
-                        type="button"
-                        className="btn btn-outline btn-sm"
-                        onClick={() => setExpandedEngId(isOpen ? null : eng._id)}
-                      >
-                        <History size={14} /> History ({hist.length})
-                        {isOpen ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
-                      </button>
-                    </div>
-                  </div>
-
-                  {isOpen && (
-                    <div style={{ marginTop: 10, paddingTop: 10, borderTop: '1px solid var(--border)' }}>
-                      {hist.length === 0 ? (
-                        <div style={{ fontSize: '0.8rem', color: 'var(--muted)' }}>
-                          {historyFilter === 'ALL'
-                            ? 'No repairs logged yet.'
-                            : 'No repairs match this filter.'}
-                        </div>
-                      ) : (
-                        hist.map((h) => (
-                          <div key={h.ticketId} style={{ fontSize: '0.78rem', padding: '6px 0', borderBottom: '1px dashed #e2e8f0' }}>
-                            <strong className="mono">{h.ticketCode}</strong> • {h.locomotiveName} •{' '}
-                            <span className={`status-badge status-${h.status}`}>{h.status.replace(/_/g, ' ')}</span>
-                            {h.repairReport?.actionTaken && (
-                              <div style={{ color: 'var(--green)', marginTop: 2 }}>
-                                Root Cause: {h.repairReport.rootCause} | Action: {h.repairReport.actionTaken}
-                              </div>
-                            )}
-                          </div>
-                        ))
-                      )}
-                    </div>
-                  )}
-                </div>
-              );
-            })}
-          </div>
-        </div>
-      )}
-
       {isEng && (
         <div className="card animate-in">
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8, marginBottom: 12 }}>

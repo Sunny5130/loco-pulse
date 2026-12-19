@@ -4,9 +4,11 @@ import { cleanFaultSummary, formatRepairCost } from '../lib/faultText';
 import {
   Activity,
   AlertTriangle,
+  ArrowLeft,
   CheckCircle2,
   FileText,
   Filter,
+  HelpCircle,
   ShieldCheck,
   Train,
   Wrench,
@@ -44,6 +46,9 @@ export default function BoardCommandCenter({
   const [busyId, setBusyId] = useState(null);
   const [feedback, setFeedback] = useState('');
   const [expandedTicket, setExpandedTicket] = useState(null);
+  // 'dashboard' = live zone command view, 'records' = the downloadable
+  // maintenance-record report page opened from "Download Zone PDF Report".
+  const [view, setView] = useState('dashboard');
 
   const zoneBreakdown = useMemo(() => {
     if (analytics?.zoneBreakdown?.length) return analytics.zoneBreakdown;
@@ -257,6 +262,168 @@ export default function BoardCommandCenter({
     }
   }
 
+  // ── Page 2: the downloadable maintenance-record report ─────────────────
+  if (view === 'records') {
+    return (
+      <div className="animate-in" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+        <button type="button" className="guide-back" onClick={() => setView('dashboard')}>
+          <ArrowLeft size={17} /> Back to Board Command
+        </button>
+
+        <div className="card">
+          <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: 10, marginBottom: 14 }}>
+            <div>
+              <h3 style={{ margin: 0, color: 'var(--navy)' }}>
+                {selectedZone === 'ALL' ? 'All Zones' : selectedZone} Maintenance Records
+              </h3>
+              <div style={{ fontSize: '0.8rem', color: 'var(--muted)' }}>
+                Filter the trail below, then export it as a printable PDF report.
+              </div>
+            </div>
+
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
+              <Filter size={15} color="var(--muted)" />
+              <select
+                className="form-control"
+                style={{ width: 'auto', padding: '6px 10px', fontSize: '0.82rem' }}
+                value={selectedZone}
+                onChange={(e) => setSelectedZone(e.target.value)}
+              >
+                <option value="ALL">All Zones / States</option>
+                {zoneBreakdown.map((z) => (
+                  <option key={z.state} value={z.state}>
+                    {z.state} ({z.zoneCode})
+                  </option>
+                ))}
+              </select>
+
+              <select
+                className="form-control"
+                style={{ width: 'auto', padding: '6px 10px', fontSize: '0.82rem' }}
+                value={statusFilter}
+                onChange={(e) => setStatusFilter(e.target.value)}
+              >
+                <option value="ALL">All Statuses</option>
+                <option value="OPEN">In Progress / Open</option>
+                <option value="SCHEDULED">Completed &amp; Scheduled</option>
+                <option value="CRITICAL">Critical Only</option>
+              </select>
+
+              <input
+                className="form-control"
+                style={{ width: 190, padding: '6px 10px', fontSize: '0.82rem' }}
+                placeholder="Search ticket, train, depot..."
+                value={searchText}
+                onChange={(e) => setSearchText(e.target.value)}
+              />
+
+              <button type="button" className="btn btn-primary btn-sm" onClick={handleDownloadPrintableReport}>
+                <FileText size={14} /> Download PDF Report
+              </button>
+            </div>
+          </div>
+
+          {filteredHistory.length === 0 ? (
+            <div style={{ padding: 24, textAlign: 'center', color: 'var(--muted)', fontSize: '0.85rem' }}>
+              No maintenance records match the current zone/status filter.
+            </div>
+          ) : (
+            <div style={{ overflowX: 'auto' }}>
+              <table className="data-table">
+                <thead>
+                  <tr>
+                    <th>Ticket</th>
+                    <th>Train / Node</th>
+                    <th>Zone &amp; Depot</th>
+                    <th>Subsystem</th>
+                    <th>Severity</th>
+                    <th>Status</th>
+                    <th>Audit</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {filteredHistory.map((r) => (
+                    <Fragment key={r._id}>
+                      <tr>
+                        <td className="mono"><strong>{r.ticketCode}</strong></td>
+                        <td>
+                          <div style={{ fontWeight: 700 }}>{r.nodeId}</div>
+                          <div style={{ fontSize: '0.74rem', color: 'var(--muted)' }}>{r.locomotiveName}</div>
+                        </td>
+                        <td>
+                          <div><strong>{r.state}</strong> ({r.zoneCode})</div>
+                          <div style={{ fontSize: '0.74rem', color: 'var(--muted)' }}>{r.workshopDepot}</div>
+                        </td>
+                        <td>{config?.parameterRegister?.[r.subsystem]?.label || r.subsystem}</td>
+                        <td><span className={`status-badge status-${r.severity}`}>{r.severity}</span></td>
+                        <td><span className={`status-badge status-${r.status}`}>{r.status.replace(/_/g, ' ')}</span></td>
+                        <td>
+                          <button
+                            type="button"
+                            className="btn btn-outline btn-sm"
+                            onClick={() => setExpandedTicket(expandedTicket === r._id ? null : r._id)}
+                          >
+                            {expandedTicket === r._id ? 'Hide' : `Log (${r.history?.length || 0})`}
+                          </button>
+                        </td>
+                      </tr>
+                      {expandedTicket === r._id && (
+                        <tr>
+                          <td colSpan={7} className="audit-cell">
+                            <div className="audit-panel">
+                              {/* When the request moved at every level */}
+                              <div>
+                                <div className="audit-sub">Stage timeline</div>
+                                {(r.history || []).length === 0 ? (
+                                  <div className="audit-empty">No stage movement recorded yet.</div>
+                                ) : (
+                                  <ol className="audit-steps">
+                                    {(r.history || []).map((h, i) => (
+                                      <li key={i}>
+                                        <span className="audit-stage">{h.status.replace(/_/g, ' ')}</span>
+                                        <span className="audit-time mono">{formatStageTime(h.timestamp)}</span>
+                                      </li>
+                                    ))}
+                                  </ol>
+                                )}
+                              </div>
+
+                              {/* What the engineer actually did, as filed on submission */}
+                              <div>
+                                <div className="audit-sub">Maintenance engineer&apos;s report</div>
+                                {r.repairReport?.actionTaken ? (
+                                  <dl className="audit-report">
+                                    <dt>Maintenance done</dt>
+                                    <dd>{r.repairReport.actionTaken}</dd>
+                                    <dt>Parts changed</dt>
+                                    <dd>{r.repairReport.partsReplaced || 'None'}</dd>
+                                    <dt>Repair cost</dt>
+                                    <dd>{formatRepairCost(r.repairReport.repairCost)}</dd>
+                                    <dt>Submitted on</dt>
+                                    <dd>{formatStageTime(r.repairReport.completedAt)}</dd>
+                                  </dl>
+                                ) : (
+                                  <div className="audit-empty">
+                                    The engineer has not submitted a repair report for this ticket yet.
+                                  </div>
+                                )}
+                              </div>
+                            </div>
+                          </td>
+                        </tr>
+                      )}
+                    </Fragment>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  // ── Page 1: the live Board command centre ──────────────────────────────
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
       {/* One-line page headline */}
@@ -266,10 +433,10 @@ export default function BoardCommandCenter({
         </h2>
 
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
-          <button type="button" className="btn btn-outline btn-sm" onClick={() => onNavigateTab('telemetry')}>
-            <Train size={15} /> All Fleet ({locomotives.length})
+          <button type="button" className="btn btn-outline btn-sm" onClick={() => onNavigateTab('guide')}>
+            <HelpCircle size={15} /> How it works?
           </button>
-          <button type="button" className="btn btn-outline btn-sm" onClick={handleDownloadPrintableReport}>
+          <button type="button" className="btn btn-outline btn-sm" onClick={() => setView('records')}>
             <FileText size={15} /> Download Zone PDF Report
           </button>
         </div>
@@ -358,12 +525,10 @@ export default function BoardCommandCenter({
                 <th>Critical</th>
                 <th>Warning</th>
                 <th>Ready to Schedule</th>
-                <th>Fleet Health Bar</th>
               </tr>
             </thead>
             <tbody>
               {zoneBreakdown.map((z) => {
-                const healthyPct = z.totalTrains > 0 ? Math.round((z.healthyTrains / z.totalTrains) * 100) : 100;
                 const isActive = selectedZone === z.state;
                 return (
                   <tr
@@ -396,18 +561,6 @@ export default function BoardCommandCenter({
                       <span className="status-badge status-READY_FOR_SCHEDULING">
                         {z.readyToScheduleTrains} Ready
                       </span>
-                    </td>
-                    <td style={{ minWidth: 130 }}>
-                      <div className="progress-bar-track">
-                        <div
-                          className="progress-bar-fill"
-                          style={{
-                            width: `${healthyPct}%`,
-                            background: z.criticalTrains > 0 ? 'var(--red)' : healthyPct < 100 ? 'var(--amber)' : 'var(--green)',
-                          }}
-                        />
-                      </div>
-                      <div style={{ fontSize: '0.7rem', color: 'var(--muted)', marginTop: 3 }}>{healthyPct}% healthy</div>
                     </td>
                   </tr>
                 );
@@ -546,154 +699,6 @@ export default function BoardCommandCenter({
                 </div>
               );
             })}
-          </div>
-        )}
-      </div>
-
-      {/* Zone Maintenance History + Report Download */}
-      <div className="card animate-in">
-        <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: 10, marginBottom: 14 }}>
-          <div>
-            <h3 style={{ margin: 0, color: 'var(--navy)' }}>
-              {selectedZone === 'ALL' ? 'All Zones' : selectedZone} Maintenance Records
-            </h3>
-          </div>
-
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
-            <Filter size={15} color="var(--muted)" />
-            <select
-              className="form-control"
-              style={{ width: 'auto', padding: '6px 10px', fontSize: '0.82rem' }}
-              value={selectedZone}
-              onChange={(e) => setSelectedZone(e.target.value)}
-            >
-              <option value="ALL">All Zones / States</option>
-              {zoneBreakdown.map((z) => (
-                <option key={z.state} value={z.state}>
-                  {z.state} ({z.zoneCode})
-                </option>
-              ))}
-            </select>
-
-            <select
-              className="form-control"
-              style={{ width: 'auto', padding: '6px 10px', fontSize: '0.82rem' }}
-              value={statusFilter}
-              onChange={(e) => setStatusFilter(e.target.value)}
-            >
-              <option value="ALL">All Statuses</option>
-              <option value="OPEN">In Progress / Open</option>
-              <option value="SCHEDULED">Completed & Scheduled</option>
-              <option value="CRITICAL">Critical Only</option>
-            </select>
-
-            <input
-              className="form-control"
-              style={{ width: 190, padding: '6px 10px', fontSize: '0.82rem' }}
-              placeholder="Search ticket, train, depot..."
-              value={searchText}
-              onChange={(e) => setSearchText(e.target.value)}
-            />
-
-            <button type="button" className="btn btn-primary btn-sm" onClick={handleDownloadPrintableReport}>
-              <FileText size={14} /> Export PDF
-            </button>
-          </div>
-        </div>
-
-        {filteredHistory.length === 0 ? (
-          <div style={{ padding: 24, textAlign: 'center', color: 'var(--muted)', fontSize: '0.85rem' }}>
-            No maintenance records match the current zone/status filter.
-          </div>
-        ) : (
-          <div style={{ overflowX: 'auto' }}>
-            <table className="data-table">
-              <thead>
-                <tr>
-                  <th>Ticket</th>
-                  <th>Train / Node</th>
-                  <th>Zone & Depot</th>
-                  <th>Subsystem</th>
-                  <th>Severity</th>
-                  <th>Status</th>
-                  <th>Audit</th>
-                </tr>
-              </thead>
-              <tbody>
-                {filteredHistory.map((r) => (
-                  <Fragment key={r._id}>
-                    <tr>
-                      <td className="mono"><strong>{r.ticketCode}</strong></td>
-                      <td>
-                        <div style={{ fontWeight: 700 }}>{r.nodeId}</div>
-                        <div style={{ fontSize: '0.74rem', color: 'var(--muted)' }}>{r.locomotiveName}</div>
-                      </td>
-                      <td>
-                        <div><strong>{r.state}</strong> ({r.zoneCode})</div>
-                        <div style={{ fontSize: '0.74rem', color: 'var(--muted)' }}>{r.workshopDepot}</div>
-                      </td>
-                      <td>{config?.parameterRegister?.[r.subsystem]?.label || r.subsystem}</td>
-                      <td><span className={`status-badge status-${r.severity}`}>{r.severity}</span></td>
-                      <td><span className={`status-badge status-${r.status}`}>{r.status.replace(/_/g, ' ')}</span></td>
-                      <td>
-                        <button
-                          type="button"
-                          className="btn btn-outline btn-sm"
-                          onClick={() => setExpandedTicket(expandedTicket === r._id ? null : r._id)}
-                        >
-                          {expandedTicket === r._id ? 'Hide' : `Log (${r.history?.length || 0})`}
-                        </button>
-                      </td>
-                    </tr>
-                    {expandedTicket === r._id && (
-                      <tr>
-                        <td colSpan={7} className="audit-cell">
-                          <div className="audit-panel">
-                            {/* When the request moved at every level */}
-                            <div>
-                              <div className="audit-sub">Stage timeline</div>
-                              {(r.history || []).length === 0 ? (
-                                <div className="audit-empty">No stage movement recorded yet.</div>
-                              ) : (
-                                <ol className="audit-steps">
-                                  {(r.history || []).map((h, i) => (
-                                    <li key={i}>
-                                      <span className="audit-stage">{h.status.replace(/_/g, ' ')}</span>
-                                      <span className="audit-time mono">{formatStageTime(h.timestamp)}</span>
-                                    </li>
-                                  ))}
-                                </ol>
-                              )}
-                            </div>
-
-                            {/* What the engineer actually did, as filed on submission */}
-                            <div>
-                              <div className="audit-sub">Maintenance engineer&apos;s report</div>
-                              {r.repairReport?.actionTaken ? (
-                                <dl className="audit-report">
-                                  <dt>Maintenance done</dt>
-                                  <dd>{r.repairReport.actionTaken}</dd>
-                                  <dt>Parts changed</dt>
-                                  <dd>{r.repairReport.partsReplaced || 'None'}</dd>
-                                  <dt>Repair cost</dt>
-                                  <dd>{formatRepairCost(r.repairReport.repairCost)}</dd>
-                                  <dt>Submitted on</dt>
-                                  <dd>{formatStageTime(r.repairReport.completedAt)}</dd>
-                                </dl>
-                              ) : (
-                                <div className="audit-empty">
-                                  The engineer has not submitted a repair report for this ticket yet.
-                                </div>
-                              )}
-                            </div>
-                          </div>
-                        </td>
-                      </tr>
-                    )}
-                  </Fragment>
-                ))}
-              </tbody>
-            </table>
           </div>
         )}
       </div>
