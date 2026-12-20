@@ -619,8 +619,8 @@ export const INITIAL_LOCOMOTIVES = [
   {
     nodeId: 'LOCO-01',
     nodeNumber: 1,
-    name: 'WAP-7 30211 (Node 1 - ESP32 Bench)',
-    model: 'WAP-7 Electric (12V DC Traction Bench)',
+    name: 'WAP-7 30211',
+    model: 'WAP-7 Electric',
     state: 'Haryana',
     zoneCode: 'NWR',
     currentLocation: 'Ambala Cantt Junction Yard',
@@ -631,7 +631,7 @@ export const INITIAL_LOCOMOTIVES = [
   {
     nodeId: 'LOCO-02',
     nodeNumber: 2,
-    name: 'WAG-9 31405 (Node 2)',
+    name: 'WAG-9 31405',
     model: 'WAG-9H Freight Electric',
     state: 'Haryana',
     zoneCode: 'NWR',
@@ -643,7 +643,7 @@ export const INITIAL_LOCOMOTIVES = [
   {
     nodeId: 'LOCO-03',
     nodeNumber: 3,
-    name: 'WAP-5 30088 (Node 3)',
+    name: 'WAP-5 30088',
     model: 'WAP-5 High-Speed Passenger',
     state: 'Punjab',
     zoneCode: 'NR',
@@ -655,7 +655,7 @@ export const INITIAL_LOCOMOTIVES = [
   {
     nodeId: 'LOCO-04',
     nodeNumber: 4,
-    name: 'WAG-12B 60042 (Node 4)',
+    name: 'WAG-12B 60042',
     model: 'WAG-12B Twin-Section Electric',
     state: 'Punjab',
     zoneCode: 'NR',
@@ -667,7 +667,7 @@ export const INITIAL_LOCOMOTIVES = [
   {
     nodeId: 'LOCO-05',
     nodeNumber: 5,
-    name: 'WAP-7 37119 (Node 5)',
+    name: 'WAP-7 37119',
     model: 'WAP-7 Passenger Electric',
     state: 'Haryana',
     zoneCode: 'NWR',

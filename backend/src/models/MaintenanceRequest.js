@@ -95,6 +95,14 @@ const maintenanceRequestSchema = new mongoose.Schema(
       type: mongoose.Schema.Types.Mixed,
       default: {},
     },
+    // The Unified Health assessment as it stood the moment this fault was
+    // raised. The live feed keeps rescoring the locomotive as the simulation
+    // runs, but a ticket is a record of one event: the score the supervisor
+    // acts on must be the score that tripped the alert, not today's.
+    healthSnapshot: {
+      type: mongoose.Schema.Types.Mixed,
+      default: null,
+    },
     status: {
       type: String,
       enum: Object.values(WORKFLOW_STATUS),

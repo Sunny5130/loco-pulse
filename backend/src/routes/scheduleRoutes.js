@@ -41,7 +41,7 @@ router.post('/', requireAuth, requireRole(ROLES.RAILWAY_BOARD), async (req, res)
     });
 
     loco.operationalStatus = 'SCHEDULED';
-    loco.currentLocation = `${originStation} (Assigned ${trainNumber})`;
+    loco.currentLocation = originStation;
     await loco.save();
 
     wsHub.broadcast('TRAIN_SCHEDULED', schedule);

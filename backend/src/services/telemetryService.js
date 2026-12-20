@@ -136,8 +136,15 @@ export async function ingestTelemetry({
           ? anomalies.join('; ')
           : `${PARAMETER_REGISTER[subsystem].label} anomaly detected`;
 
+      // The health assessment as it stands right now, frozen onto the ticket:
+      // the simulation keeps moving the live score, this one must not move.
+      // Imported late so the two services can reference each other freely.
+      const { captureHealthSnapshot } = await import('./awsCloudService.js');
+      const healthSnapshot = await captureHealthSnapshot(loco.nodeId, subsystem);
+
       createdTicket = await MaintenanceRequest.create({
         ticketCode,
+        healthSnapshot,
         nodeId: loco.nodeId,
         locomotiveName: loco.name,
         state: loco.state,

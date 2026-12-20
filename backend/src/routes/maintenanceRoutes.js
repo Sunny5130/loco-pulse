@@ -739,7 +739,7 @@ router.post(
         { nodeId: ticket.nodeId },
         {
           operationalStatus: 'SCHEDULED',
-          currentLocation: `${originStation} (Assigned ${trainNumber})`,
+          currentLocation: originStation,
         }
       );
 

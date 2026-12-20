@@ -129,15 +129,9 @@ export default function SubsystemGaugePanel({ loco, subsystem, config, onOpenStr
               </div>
 
               <div style={{ fontSize: '0.71rem', color: 'var(--muted)' }}>
-                {value === undefined || value === null ? (
-                  'No reading in latest window'
-                ) : Array.isArray(param.normalRange) && param.normalRange.length === 2 ? (
-                  <>
-                    Safe: {param.normalRange[0]}–{param.normalRange[1]} {param.unit}
-                  </>
-                ) : (
-                  `State: ${pStatus}`
-                )}
+                {value === undefined || value === null
+                  ? 'No reading in latest window'
+                  : `State: ${pStatus}`}
               </div>
             </div>
           );

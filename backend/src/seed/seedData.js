@@ -70,6 +70,15 @@ export async function seedDatabaseIfEmpty() {
       await Locomotive.create(locoData);
       continue;
     }
+    // The display name and model are reconciled too: a node seeded under the
+    // old bench wording ("WAP-7 30211 (Node 1 - ESP32 Bench)") keeps showing
+    // it on every dashboard and ticket until it is rewritten here.
+    if (existing.name !== locoData.name || existing.model !== locoData.model) {
+      existing.name = locoData.name;
+      existing.model = locoData.model;
+      await existing.save();
+      console.log(`[Seed] Renamed ${locoData.nodeId} to "${locoData.name}".`);
+    }
     if (existing.state !== locoData.state) {
       existing.state = locoData.state;
       existing.zoneCode = locoData.zoneCode;

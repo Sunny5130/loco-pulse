@@ -1,6 +1,7 @@
 import { Fragment, useEffect, useMemo, useState } from 'react';
 import { api } from '../api';
 import { cleanFaultSummary, formatDetectedAt, formatRepairCost } from '../lib/faultText';
+import AlertExplanationPanel from './AlertExplanationPanel';
 import HealthAssessmentCard from './HealthAssessmentCard';
 import { isAwaitingAssignment } from '../lib/fleet';
 import {
@@ -10,6 +11,7 @@ import {
   CheckCircle2,
   ClipboardCheck,
   Clock,
+  FileSearch,
   FileText,
   HelpCircle,
   History,
@@ -38,6 +40,8 @@ export default function SupervisorHub({
   const [statusFilter, setStatusFilter] = useState('ALL');
   const [expandedTicketId, setExpandedTicketId] = useState(null);
   const [fleetHealth, setFleetHealth] = useState({});
+  // The ticket whose "Detailed Explanation" panel is open, if any.
+  const [explainTicket, setExplainTicket] = useState(null);
   const [healthError, setHealthError] = useState('');
 
   // Unified Health API assessment per locomotive, refreshed on its own clock:
@@ -387,6 +391,14 @@ export default function SupervisorHub({
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
+      {explainTicket && (
+        <AlertExplanationPanel
+          ticket={explainTicket}
+          config={config}
+          onClose={() => setExplainTicket(null)}
+        />
+      )}
+
       {/* One-line page headline */}
       <div className="page-headline animate-in">
         <h2 className="page-headline-title">
@@ -534,10 +546,27 @@ export default function SupervisorHub({
                         {cleanFaultSummary(ticket.faultSummary)}
                       </div>
                     </div>
+
+                    {/* Why this alert exists: the cloud's evidence, limits and
+                        model output for the faulted subsystem. */}
+                    <button
+                      type="button"
+                      className="btn btn-danger btn-explain"
+                      onClick={() => setExplainTicket(ticket)}
+                    >
+                      <FileSearch size={18} /> Detailed Explanation
+                    </button>
                   </div>
 
-                  {/* Cloud health assessment for this locomotive (UHA 2.1.1) */}
-                  <HealthAssessmentCard health={fleetHealth[ticket.nodeId]} nodeId={ticket.nodeId} />
+                  {/* Cloud health assessment for this locomotive (UHA 2.1.1).
+                      The snapshot taken when the fault was raised is what the
+                      ticket is judged on — the live feed keeps rescoring as
+                      the simulation runs, and a ticket must not drift with it.
+                      Tickets filed before snapshots existed fall back to live. */}
+                  <HealthAssessmentCard
+                    health={ticket.healthSnapshot || fleetHealth[ticket.nodeId]}
+                    nodeId={ticket.nodeId}
+                  />
 
                   {ticket.status === 'AMS_APPROVED' && ticket.repairReport?.actionTaken && (
                     <div style={{ marginTop: 8, padding: '8px 10px', borderRadius: 8, background: '#dcfce7', fontSize: '0.8rem', color: '#166534' }}>

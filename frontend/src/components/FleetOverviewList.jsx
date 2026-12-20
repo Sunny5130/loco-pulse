@@ -1,6 +1,7 @@
 import { ArrowRight, Train } from 'lucide-react';
 import LocoArt from './LocoArt';
 import { locoPostingLabel } from '../lib/fleet';
+import { rollUpHealth, subsystemHealth } from '../lib/telemetry';
 
 const SUBSYSTEM_ORDER = [
   ['traction_motor', 'Traction Motor'],
@@ -9,10 +10,6 @@ const SUBSYSTEM_ORDER = [
   ['gearbox', 'Gearbox'],
   ['braking_system', 'Braking'],
 ];
-
-// Health index weights. UNKNOWN subsystems are left out of the average instead
-// of being scored, so a locomotive with no feed is not reported as unhealthy.
-const HEALTH_WEIGHT = { NORMAL: 100, WARNING: 60, CRITICAL: 15 };
 
 function shortStatus(status) {
   if (status === 'CRITICAL') return 'CRIT';
@@ -28,26 +25,19 @@ function statusClass(status) {
   return 'ok';
 }
 
-function feedLabel(loco) {
-  const sources = Object.values(loco.subsystems || {}).map((s) => s?.source);
-  const hasAws = sources.includes('AWS_CLOUD');
-  if (loco.isPhysicalTractionNode) return hasAws ? 'Physical + Cloud' : 'Physical ESP32';
-  if (hasAws) return 'AWS Cloud';
-  return 'Simulated';
-}
-
 export function summarizeLoco(loco, register = {}) {
   const entries = SUBSYSTEM_ORDER.map(([key, short]) => ({
     key,
     short,
     label: register[key]?.label || short,
     status: loco.subsystems?.[key]?.status || 'UNKNOWN',
+    // Scored from the live sensor values exactly as the diagnostics page does,
+    // so a row's ring and the loco's "Overall train health" never disagree.
+    health: subsystemHealth(register[key], loco.subsystems?.[key] || {}),
   }));
 
-  const scored = entries.filter((e) => HEALTH_WEIGHT[e.status] !== undefined);
-  const health = scored.length
-    ? Math.round(scored.reduce((sum, e) => sum + HEALTH_WEIGHT[e.status], 0) / scored.length)
-    : null;
+  const scored = entries.filter((e) => typeof e.health === 'number');
+  const health = scored.length ? rollUpHealth(scored.map((e) => e.health)) : null;
 
   const worst = entries.some((e) => e.status === 'CRITICAL')
     ? 'CRITICAL'
@@ -153,7 +143,6 @@ export default function FleetOverviewList({ title, locomotives = [], config, onS
               <div className="fleet-row-title">
                 <span className="mono">{loco.nodeId}</span>
                 <span className="fleet-row-name">{loco.name}</span>
-                <span className="fleet-chip-soft">{feedLabel(loco)}</span>
               </div>
               <div className="fleet-row-sub">{locoPostingLabel(loco)}</div>
               <div className="fleet-chips">

@@ -407,11 +407,17 @@ export default function App() {
   // - MAINTENANCE_SUPERVISOR: all trains in their assigned state
   // - ASSISTANT_SUPERVISOR: only trains dispatched to their depot by Supervisor
   // - MAINTENANCE_ENGINEER: only trains assigned to them
+  // Only the jobs the engineer is actually working right now, which is the
+  // same set the "Active Jobs Assigned to Me" tile counts — a finished repair
+  // leaves their hands, so its locomotive must leave their fleet list too.
   const engineerAssignedNodeIds = new Set(
     requests
       .filter((r) => {
         const assignedId = r.engineerId?._id || r.engineerId?.id || r.engineerId;
-        return String(assignedId) === String(user.id) && r.status !== 'SCHEDULED';
+        return (
+          String(assignedId) === String(user.id) &&
+          ['ASSIGNED_TO_ENGINEER', 'IN_REPAIR'].includes(r.status)
+        );
       })
       .map((r) => r.nodeId)
   );

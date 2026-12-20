@@ -530,8 +530,13 @@ async function createMaintenanceTicketsFromAlerts(alerts = []) {
       ...new Set(groupAlerts.map((a) => a.maintenance_recommendation).filter(Boolean)),
     ].join(' ');
 
+    // Taken before the ticket is written, so the card on the ticket always
+    // shows the assessment that went with this alert.
+    const healthSnapshot = await captureHealthSnapshot(loco.nodeId, subsystem);
+
     const ticket = await MaintenanceRequest.create({
       ticketCode: generateTicketCode(),
+      healthSnapshot,
       nodeId: loco.nodeId,
       locomotiveName: loco.name,
       state: loco.state,
@@ -1010,4 +1015,87 @@ export async function fetchUnifiedLocoHealth(nodeId, force = false) {
     }
     throw err;
   }
+}
+
+/**
+ * Freeze the Unified Health assessment for one locomotive, to be stored on the
+ * ticket raised at this moment.
+ *
+ * The locomotive keeps running after a fault is filed and the cloud keeps
+ * rescoring it, so reading the live assessment later tells the supervisor how
+ * the machine is doing *now* — not how bad it was when the alert fired. The
+ * ticket needs the latter, so the row is copied once, at creation, and never
+ * refreshed. Returns null when the cloud cannot be reached, in which case the
+ * dashboards fall back to the live feed as before.
+ */
+export async function captureHealthSnapshot(nodeId, subsystem = '') {
+  if (!isAwsCloudEnabled()) return null;
+
+  const stamp = (row) => ({ ...row, nodeId, captured_at: new Date().toISOString() });
+
+  // The detailed evidence behind the faulted subsystem: the readings that
+  // broke their limits, the thresholds they broke, what the rule engine made
+  // of them and what the ML side had (or had not) assessed. It is frozen with
+  // the ticket so "Detailed Explanation" always reconstructs the alert, not
+  // whatever the locomotive is doing by the time somebody opens it.
+  let detail = null;
+  try {
+    detail = await fetchUnifiedLocoHealth(nodeId);
+  } catch {
+    detail = null;
+  }
+
+  const subsystemDetail = subsystem
+    ? (detail?.subsystems || []).find(
+        (s) => String(s.subsystem || '').toLowerCase() === String(subsystem).toLowerCase()
+      ) || null
+    : null;
+
+  const context = detail
+    ? {
+        subsystem_detail: subsystemDetail,
+        active_faults: (detail.active_faults || []).filter(
+          (f) =>
+            !subsystem ||
+            String(f.subsystem || '').toLowerCase() === String(subsystem).toLowerCase()
+        ),
+        assessment: {
+          assessed_at: detail.assessed_at || null,
+          assessment_version: detail.assessment_version || null,
+          scoring_policy_version: detail.scoring_policy_version || null,
+          ml_run_id: detail.ml_run_id || null,
+          ml_processing: detail.ml_processing ?? null,
+          predictive_warning_count: detail.predictive_warning_count ?? 0,
+          anomaly_count: detail.anomaly_count ?? 0,
+          assessment_quality: detail.assessment_quality || null,
+        },
+      }
+    : {};
+
+  try {
+    const fleet = await fetchUnifiedFleetHealth();
+    const row = (fleet?.locomotives || []).find((r) => toLocalNodeId(r.locomotive_id) === nodeId);
+    if (row) return stamp({ ...row, ...context });
+  } catch {
+    // fall through to the per-locomotive assessment we already hold
+  }
+
+  if (!detail) return null;
+
+  const h = detail.health || {};
+  const m = detail.maintenance || {};
+  return stamp({
+    locomotive_id: detail.locomotive_id || toAwsLocoId(nodeId),
+    health_score: typeof h.score === 'number' ? h.score : null,
+    current_status: String(h.status || h.current_status || 'UNKNOWN').toUpperCase(),
+    score_status: h.score_status || 'AVAILABLE',
+    maintenance_priority: m.priority || 'MONITORING_REQUIRED',
+    primary_issue: m.primary_issue ?? null,
+    affected_subsystem: m.affected_subsystem ?? h.primary_affected_subsystem ?? null,
+    assessment_coverage_percent: h.assessment_coverage_percent ?? null,
+    data_status: h.data_status || 'UNKNOWN',
+    last_updated: h.last_updated || detail.assessed_at || null,
+    recommended_action: (m.recommended_actions || [])[0] || null,
+    ...context,
+  });
 }

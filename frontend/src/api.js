@@ -1,3 +1,5 @@
+import { scrubLocoLabels } from './lib/fleet';
+
 const rawApiUrl = (import.meta.env.VITE_API_URL || '').replace(/\/+$/, '');
 export const API_BASE = rawApiUrl
   ? rawApiUrl.endsWith('/api')
@@ -43,7 +45,9 @@ async function request(path, options = {}) {
   if (!res.ok) {
     throw new Error(data.error || `Request failed (${res.status})`);
   }
-  return data;
+  // Strip bench/node wording from every locomotive label in one place, so no
+  // screen has to repeat it.
+  return scrubLocoLabels(data);
 }
 
 /**
@@ -242,7 +246,7 @@ export function connectWebSocket(onMessage, onStatusChange) {
   ws.onerror = () => onStatusChange?.('polling');
   ws.onmessage = (event) => {
     try {
-      const msg = JSON.parse(event.data);
+      const msg = scrubLocoLabels(JSON.parse(event.data));
       onMessage?.(msg);
     } catch {
       // Ignore malformed messages
