@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { api } from '../api';
 import { Activity, ShieldCheck, Train, UserPlus, LogIn } from 'lucide-react';
+import BoundaryLoco from './BoundaryLoco';
 
 export default function AuthPage({ config, bootError, onAuthSuccess }) {
   const [mode, setMode] = useState('login'); // 'login' | 'signup'
@@ -154,6 +155,7 @@ export default function AuthPage({ config, bootError, onAuthSuccess }) {
 
   return (
     <div className="auth-wrapper">
+      <BoundaryLoco />
       <div className="auth-container">
         <div className="auth-left">
           <div>

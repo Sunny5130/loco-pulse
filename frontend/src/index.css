@@ -492,6 +492,168 @@ input, select, textarea {
   position: relative;
 }
 
+/* ---------------------------------------------------------------------------
+ * Boundary locomotive: a rail pinned inside the viewport, with a loco and two
+ * coaches running one continuous lap around it.
+ *
+ * Each vehicle is its own element riding the same rounded-rectangle motion path
+ * (offset-path), a fixed interval apart via animation-delay. That is what makes
+ * the corners read as a train: every vehicle banks round the curve in turn, the
+ * loco first, instead of the whole rake pivoting as one rigid bar. offset-rotate
+ * keeps each body square to the rail, standing outward from it, so the loop is
+ * held one body-height clear of the viewport edge or the train would be clipped.
+ * ------------------------------------------------------------------------- */
+.loco-orbit {
+  /* One art unit in px; every vehicle is sized from this so they share a scale.
+     The art is 78 units from rail head to roof. */
+  --unit: clamp(0.75px, 0.06vw, 1.15px);
+  --loco-h: calc(78 * var(--unit));
+  --corner: clamp(90px, 9vw, 170px);
+  position: fixed;
+  inset: calc(var(--loco-h) + 12px);
+  /* Below .auth-container (z-index 2): the train slips behind the sign-in card
+     on the top and bottom runs, like passing through a tunnel. */
+  z-index: 1;
+  pointer-events: none;
+  opacity: 0.9;
+  /* Turned on only where the motion path is supported; see @supports below. */
+  display: none;
+}
+
+@supports (offset-path: inset(0 round 10px)) {
+  .loco-orbit {
+    display: block;
+  }
+}
+
+.loco-orbit__track,
+.loco-orbit__track::after {
+  content: '';
+  position: absolute;
+}
+
+.loco-orbit__track {
+  inset: 0;
+  border: 2px solid rgba(147, 197, 253, 0.3);
+  border-radius: calc(var(--corner) + 1px);
+  box-shadow: 0 0 24px rgba(96, 165, 250, 0.14);
+}
+
+/* ballast shadow just inside the rail head */
+.loco-orbit__track::after {
+  inset: 4px;
+  border: 1px solid rgba(147, 197, 253, 0.12);
+  border-radius: calc(var(--corner) - 3px);
+}
+
+.loco-orbit__path {
+  position: absolute;
+  inset: 1px;
+}
+
+.loco-orbit__car {
+  position: absolute;
+  top: 0;
+  left: 0;
+  offset-path: inset(0 round var(--corner));
+  /* The art's bottom-centre is its rail contact, and its nose faces +x. */
+  offset-anchor: 50% 100%;
+  offset-rotate: auto;
+  animation: loco-orbit-run 30s linear infinite;
+  filter: drop-shadow(0 0 12px rgba(125, 211, 252, 0.45));
+}
+
+/* Negative delays space the rake out along the path: more negative is further
+   ahead, so the loco leads and each coach follows about its own length behind. */
+.loco-orbit__car--loco {
+  width: calc(250 * var(--unit));
+  animation-delay: -4s;
+}
+
+.loco-orbit__car--coach {
+  width: calc(108 * var(--unit));
+}
+
+.loco-orbit__car--coach-1 {
+  animation-delay: -2.75s;
+}
+
+.loco-orbit__car--coach-2 {
+  animation-delay: -2s;
+}
+
+.loco-orbit__svg {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.loco-orbit__wheel {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: loco-orbit-wheel 0.95s linear infinite;
+}
+
+/* The headlight stays lit; this is only a faint breathing on the beam so it
+   does not read as a flat painted shape. */
+.loco-orbit__beam,
+.loco-orbit__lamp-glow {
+  animation: loco-orbit-lamp 2.8s ease-in-out infinite;
+}
+
+.loco-orbit__spark {
+  animation: loco-orbit-spark 3.1s ease-in-out infinite;
+}
+
+/* One lap of the motion path, at a genuinely constant speed — which is what
+   holds the couplings at a steady distance all the way round. */
+@keyframes loco-orbit-run {
+  from { offset-distance: 0%; }
+  to { offset-distance: 100%; }
+}
+
+@keyframes loco-orbit-wheel {
+  to { transform: rotate(360deg); }
+}
+
+@keyframes loco-orbit-lamp {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.82; }
+}
+
+@keyframes loco-orbit-spark {
+  0%, 82%, 100% { opacity: 0.25; r: 2; }
+  88% { opacity: 1; r: 4; }
+}
+
+/* Below this the sign-in card reaches the side margins, so the loop would run
+   behind it the whole way round with nothing left to see. */
+@media (max-width: 1320px), (max-height: 620px) {
+  .loco-orbit {
+    display: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .loco-orbit__car,
+  .loco-orbit__wheel,
+  .loco-orbit__lamp-glow,
+  .loco-orbit__beam,
+  .loco-orbit__spark {
+    animation: none;
+  }
+  /* Rake stands still on the top straight, still correctly spaced. */
+  .loco-orbit__car--loco {
+    offset-distance: 20%;
+  }
+  .loco-orbit__car--coach-1 {
+    offset-distance: 16%;
+  }
+  .loco-orbit__car--coach-2 {
+    offset-distance: 13.5%;
+  }
+}
+
 .auth-container {
   max-width: 1080px;
   width: 100%;
