@@ -337,17 +337,6 @@ export default function AlertExplanationPanel({ ticket, config, onClose }) {
       <div className="axp-panel" onClick={(e) => e.stopPropagation()}>
         <div className={`axp-head ${tone}`}>
           <div>
-            <div className="axp-head-meta">
-              <span className="mono">{ticket?.ticketCode}</span>
-              <span>·</span>
-              <span>
-                {forecast
-                  ? 'Predictive maintenance alert'
-                  : anomalyOnly
-                  ? 'Early anomaly detection'
-                  : 'Fault intelligence'}
-              </span>
-            </div>
             <h3 className="axp-title">
               {subLabel} — {faultTitle}
             </h3>
@@ -378,17 +367,6 @@ export default function AlertExplanationPanel({ ticket, config, onClose }) {
                 : 'No cloud assessment is stored for this alert. The readings recorded when the fault was raised are shown below.'}
             </div>
           )}
-
-          <div className="axp-origin">
-            {frozenSub ? (
-              <>
-                Evidence as recorded at fault detection
-                {frozen?.captured_at ? ` · captured ${formatIst(frozen.captured_at)}` : ''}
-              </>
-            ) : (
-              <>Live cloud assessment — this alert was filed before evidence was archived</>
-            )}
-          </div>
 
           {/* ---- 1. Predictive warning: a limit that has not been crossed yet ---- */}
           {forecast && (
@@ -621,19 +599,6 @@ export default function AlertExplanationPanel({ ticket, config, onClose }) {
                 </table>
               </div>
             )}
-
-            <div className="axp-meta-grid">
-              <Stat label="Subsystem health" value={subsystem?.health_score ?? '—'} />
-              <Stat label="Data status" value={subsystem?.data_status || frozen?.data_status || '—'} />
-              <Stat label="Equipment profile" value={subsystem?.equipment_profile || '—'} />
-              <Stat label="Rule registry" value={subsystem?.rule_registry_version || '—'} />
-              <Stat label="Assessment version" value={assessment?.assessment_version || '—'} />
-              <Stat label="Scoring policy" value={assessment?.scoring_policy_version || '—'} />
-              <Stat label="ML run" value={assessment?.ml_run_id || '—'} />
-              <Stat label="Assessed at" value={formatIst(assessment?.assessed_at)} />
-              <Stat label="Subsystem updated" value={formatIst(subsystem?.last_updated)} />
-              <Stat label="Fault detected" value={formatIst(ticket?.createdAt)} />
-            </div>
 
             {findings.length > 0 && (
               <ul className="axp-list">
