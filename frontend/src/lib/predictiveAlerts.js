@@ -78,11 +78,20 @@ function readingValue(raw) {
   return Number.isFinite(num) ? num : null;
 }
 
+/** AWS sends plain-ASCII units ("C"); the register and the UI show "°C". */
+export function displayUnit(unit) {
+  const u = String(unit ?? '').trim();
+  if (!u) return '';
+  if (u === 'C' || u.toLowerCase() === 'degc') return '°C';
+  return u;
+}
+
 /** "80.74 °C" — a reading always carries its unit; trailing zeros are dropped. */
 export function formatReading(value, unit) {
   if (value === null || value === undefined) return null;
   const text = String(Number(Number(value).toFixed(2)));
-  return unit ? `${text} ${unit}` : text;
+  const u = displayUnit(unit);
+  return u ? `${text} ${u}` : text;
 }
 
 /** "58 seconds", "4 min 20 sec", "1 hr 5 min". */
@@ -152,7 +161,7 @@ function toCard(alert, register) {
     subsystemLabel: spec?.label || humanize(alert?.subsystem) || 'Unassigned subsystem',
     parameterKey: alert?.parameter || '',
     parameterLabel: param?.label || humanize(alert?.parameter) || 'Reading',
-    unit,
+    unit: displayUnit(unit),
     headline:
       humanize(alert?.fault_code) ||
       humanize(alert?.title) ||
@@ -201,13 +210,29 @@ export function selectPredictiveAlerts(payload, { register = {}, nodeIds = null 
   });
 }
 
-/** Counts per category across every active alert, for the dashboard tiles. */
+/**
+ * Counts per category across the open alerts, for the dashboard tiles.
+ *
+ * Counted by incident, not by row: the cloud republishes one incident across
+ * windows, and a tile that counted each copy would report more open faults
+ * than there are.
+ */
+const CATEGORY_RANK = { PREDICTIVE: 1, WARNING: 2, CRITICAL: 3 };
+
 export function countActiveByCategory(payload) {
-  const counts = { PREDICTIVE: 0, WARNING: 0, CRITICAL: 0 };
+  const seen = new Map();
   for (const alert of Array.isArray(payload?.alerts) ? payload.alerts : []) {
     if (!isActiveAlert(alert)) continue;
     const category = alertCategory(alert);
-    if (category in counts) counts[category] += 1;
+    if (!CATEGORY_RANK[category]) continue;
+    const id = alert?.incident_id || `${alert?.locomotive_id}:${alert?.subsystem}:${category}`;
+    // An incident whose copies disagree is counted at the worst tier reported.
+    if (!seen.has(id) || CATEGORY_RANK[category] > CATEGORY_RANK[seen.get(id)]) {
+      seen.set(id, category);
+    }
   }
+
+  const counts = { PREDICTIVE: 0, WARNING: 0, CRITICAL: 0 };
+  for (const category of seen.values()) counts[category] += 1;
   return counts;
 }
