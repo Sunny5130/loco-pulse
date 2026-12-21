@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { api } from '../api';
-import { Activity, ShieldCheck, Train, UserPlus, LogIn } from 'lucide-react';
+import { Activity, ShieldCheck, UserPlus, LogIn, ChevronDown, ChevronUp } from 'lucide-react';
 import BoundaryLoco from './BoundaryLoco';
 
 export default function AuthPage({ config, bootError, onAuthSuccess }) {
@@ -13,6 +13,7 @@ export default function AuthPage({ config, bootError, onAuthSuccess }) {
   const [state, setState] = useState('Maharashtra');
   const [depot, setDepot] = useState('Kalyan Electric Loco Shed');
   const [specialty, setSpecialty] = useState('TRACTION_MOTOR');
+  const [demoOpen, setDemoOpen] = useState(false);
 
   const [availability, setAvailability] = useState({
     railwayBoardTaken: false,
@@ -211,8 +212,17 @@ export default function AuthPage({ config, bootError, onAuthSuccess }) {
             </div>
 
             <div style={{ marginTop: 10 }}>
-              <div
+              <button
+                type="button"
+                onClick={() => setDemoOpen((v) => !v)}
+                aria-expanded={demoOpen}
+                className="demo-toggle"
                 style={{
+                  width: '100%',
+                  background: 'transparent',
+                  border: 'none',
+                  padding: 0,
+                  cursor: 'pointer',
                   fontSize: '0.76rem',
                   fontWeight: 700,
                   textTransform: 'uppercase',
@@ -221,12 +231,29 @@ export default function AuthPage({ config, bootError, onAuthSuccess }) {
                   display: 'flex',
                   alignItems: 'center',
                   gap: 6,
+                  fontFamily: 'inherit',
+                  letterSpacing: 'inherit',
                 }}
               >
-                <ShieldCheck size={15} /> Quick Demo Login (Password: Loco@123)
-              </div>
+                <ShieldCheck size={15} /> Quick Demo Login
+                <span style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center' }}>
+                  {demoOpen ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
+                </span>
+              </button>
 
-              {featuredAccounts.map((acc) => (
+              {demoOpen && (
+                <div
+                  style={{
+                    fontSize: '0.72rem',
+                    color: 'var(--muted)',
+                    marginBottom: 8,
+                  }}
+                >
+                  Password: <strong style={{ color: 'var(--navy)' }}>Loco@123</strong>
+                </div>
+              )}
+
+              {demoOpen && featuredAccounts.map((acc) => (
                 <button
                   key={acc.email}
                   type="button"
@@ -262,10 +289,6 @@ export default function AuthPage({ config, bootError, onAuthSuccess }) {
               gap: 8,
             }}
           >
-            <span>
-              <Train size={13} style={{ verticalAlign: 'middle', marginRight: 5 }} />
-              Node 1: ESP32 Bench • Nodes 2–5: Simulated
-            </span>
             <span style={{ fontWeight: 700, color: 'var(--navy)' }}>Developed by Sunny Saini</span>
           </div>
         </div>

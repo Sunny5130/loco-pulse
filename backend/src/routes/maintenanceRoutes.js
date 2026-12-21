@@ -690,7 +690,7 @@ router.post(
   requireRole(ROLES.RAILWAY_BOARD),
   async (req, res) => {
     try {
-      const { trainNumber, trainName, originStation, destinationStation, departureTime, priority, remarks, irctcTeam } = req.body;
+      const { trainNumber, trainName, originStation, destinationStation, viaStations, departureTime, priority, remarks, irctcTeam } = req.body;
       const ticket = await MaintenanceRequest.findById(req.params.id);
       if (!ticket) return res.status(404).json({ error: 'Maintenance request not found.' });
 
@@ -715,6 +715,7 @@ router.post(
         locomotiveName: ticket.locomotiveName,
         originStation,
         destinationStation,
+        viaStations: viaStations || '',
         departureTime: new Date(departureTime),
         priority: priority || 'EXPRESS',
         status: 'SCHEDULED',
@@ -732,7 +733,9 @@ router.post(
         actorId: req.user._id,
         actorName: req.user.name,
         actorRole: req.user.role,
-        note: `Sent to ${resolvedIrctcTeam} for scheduling on Train ${trainNumber} (${trainName}): ${originStation} → ${destinationStation}.`,
+        note: `Sent to ${resolvedIrctcTeam} for scheduling on Train ${trainNumber} (${trainName}): ${originStation} → ${destinationStation}${
+          viaStations ? ` via ${viaStations}` : ''
+        }.`,
       });
 
       await Locomotive.updateOne(

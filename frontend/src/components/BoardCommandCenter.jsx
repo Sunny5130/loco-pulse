@@ -1,6 +1,7 @@
 import { Fragment, useMemo, useState } from 'react';
 import { api } from '../api';
 import { cleanFaultSummary, formatRepairCost } from '../lib/faultText';
+import { defaultScheduleForm } from '../lib/trainRoutes';
 import {
   Activity,
   AlertTriangle,
@@ -139,17 +140,7 @@ export default function BoardCommandCenter({
   }, [zoneBreakdown, selectedZone]);
 
   function getScheduleForm(ticket) {
-    return (
-      schedForms[ticket._id] || {
-        trainNumber: `12${Math.floor(100 + (ticket.nodeId?.charCodeAt(5) || 1) * 7)}`,
-        trainName: 'LocoPulse Express',
-        originStation: ticket.workshopDepot?.split(' ')[0] || 'Origin',
-        destinationStation: 'New Delhi',
-        departureTime: new Date(Date.now() + 2 * 3600 * 1000).toISOString().slice(0, 16),
-        priority: 'EXPRESS',
-        remarks: 'Post-maintenance verified clearance',
-      }
-    );
+    return schedForms[ticket._id] || defaultScheduleForm(ticket);
   }
 
   async function handleQuickSchedule(e, ticket) {
@@ -679,6 +670,14 @@ export default function BoardCommandCenter({
                           value={form.destinationStation}
                           onChange={(e) =>
                             setSchedForms({ ...schedForms, [ticket._id]: { ...form, destinationStation: e.target.value } })
+                          }
+                        />
+                        <input
+                          className="form-control"
+                          placeholder="Via (optional)"
+                          value={form.viaStations || ''}
+                          onChange={(e) =>
+                            setSchedForms({ ...schedForms, [ticket._id]: { ...form, viaStations: e.target.value } })
                           }
                         />
                         <input

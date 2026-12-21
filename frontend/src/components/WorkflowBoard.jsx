@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { api } from '../api';
 import { cleanFaultSummary, formatRepairCost } from '../lib/faultText';
+import { defaultScheduleForm } from '../lib/trainRoutes';
 import {
   AlertTriangle,
   ArrowRight,
@@ -281,15 +282,7 @@ export default function WorkflowBoard({ user, config, requests, onRefresh }) {
     : blankRepairForm;
 
   const schedForm = activeTicket
-    ? scheduleFormByTicket[activeTicket._id] || {
-        trainNumber: `12${Math.floor(100 + (activeTicket.nodeId?.charCodeAt(5) || 1) * 7)}`,
-        trainName: 'LocoPulse Express',
-        originStation: activeTicket.workshopDepot?.split(' ')[0] || 'Origin',
-        destinationStation: 'New Delhi',
-        departureTime: new Date(Date.now() + 2 * 3600 * 1000).toISOString().slice(0, 16),
-        priority: 'EXPRESS',
-        remarks: 'Post-maintenance verified clearance',
-      }
+    ? scheduleFormByTicket[activeTicket._id] || defaultScheduleForm(activeTicket)
     : {};
 
   return (
@@ -983,6 +976,17 @@ export default function WorkflowBoard({ user, config, requests, onRefresh }) {
                             setScheduleFormByTicket({
                               ...scheduleFormByTicket,
                               [activeTicket._id]: { ...schedForm, destinationStation: e.target.value },
+                            })
+                          }
+                        />
+                        <input
+                          className="form-control"
+                          placeholder="Via (optional)"
+                          value={schedForm.viaStations || ''}
+                          onChange={(e) =>
+                            setScheduleFormByTicket({
+                              ...scheduleFormByTicket,
+                              [activeTicket._id]: { ...schedForm, viaStations: e.target.value },
                             })
                           }
                         />

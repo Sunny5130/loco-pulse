@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import { api } from '../api';
 import { formatRepairCost } from '../lib/faultText';
+import { defaultScheduleForm, routeLabel } from '../lib/trainRoutes';
 import { CheckCircle2, Send, ShieldCheck, Train } from 'lucide-react';
 
 const IRCTC_TEAMS = [
@@ -35,16 +36,10 @@ export default function SchedulesPanel({ user, config, requests = [], schedules 
    * button instead of a form.
    */
   function buildDispatch(ticket) {
-    return {
+    return defaultScheduleForm(ticket, {
       irctcTeam: IRCTC_TEAMS[0],
-      trainNumber: `12${Math.floor(100 + (ticket.nodeId?.charCodeAt(5) || 1) * 7)}`,
-      trainName: 'LocoPulse Express',
-      originStation: ticket.workshopDepot?.split(' ')[0] || 'Origin',
-      destinationStation: 'New Delhi',
-      departureTime: new Date(Date.now() + 2 * 3600 * 1000).toISOString().slice(0, 16),
-      priority: 'EXPRESS',
       remarks: `Maintenance completed at ${ticket.workshopDepot} & supervisor cleared — forward to IRCTC team`,
-    };
+    });
   }
 
   async function handleSendToIrctc(ticket) {
@@ -217,7 +212,7 @@ export default function SchedulesPanel({ user, config, requests = [], schedules 
                       <div style={{ fontSize: '0.72rem', color: 'var(--muted)' }}>{s.priority}</div>
                     </td>
                     <td>
-                      {s.originStation} → {s.destinationStation}
+                      {routeLabel(s)}
                     </td>
                     <td>{new Date(s.departureTime).toLocaleString()}</td>
                     <td>

@@ -79,6 +79,20 @@ input, select, textarea {
   flex-shrink: 0;
 }
 
+/* The masthead is a link home, but must not read as a button. */
+.brand-home {
+  background: transparent;
+  border: none;
+  padding: 0;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.brand-home:hover .brand-title {
+  text-decoration: underline;
+}
+
 .brand img {
   width: 42px;
   height: 42px;
@@ -730,6 +744,53 @@ input, select, textarea {
 .demo-chip:hover:not(:disabled) {
   border-color: var(--navy);
   background: #eff6ff;
+}
+
+.demo-toggle {
+  border-radius: 8px;
+  padding: 7px 9px;
+  margin-left: -9px;
+  margin-right: -9px;
+  width: calc(100% + 18px) !important;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.demo-toggle:hover {
+  background: #e2e8f0;
+  color: var(--navy) !important;
+}
+
+/* National Control Dashboard — Board Command beside Maintenance Cost. */
+.landing-split {
+  display: grid;
+  grid-template-columns: 1.15fr 1fr;
+  gap: 14px;
+}
+
+@media (max-width: 1100px) {
+  .landing-split {
+    grid-template-columns: 1fr;
+  }
+}
+
+.mini-stat {
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 9px 11px;
+  background: #f8fafc;
+}
+
+.mini-stat-value {
+  font-size: 1.05rem;
+  font-weight: 800;
+  color: var(--navy);
+  line-height: 1.2;
+}
+
+.mini-stat-label {
+  font-size: 0.72rem;
+  color: var(--muted);
+  margin-top: 2px;
 }
 
 .alert-banner {

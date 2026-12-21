@@ -21,7 +21,7 @@ router.get('/', requireAuth, async (_req, res) => {
 
 router.post('/', requireAuth, requireRole(ROLES.RAILWAY_BOARD), async (req, res) => {
   try {
-    const { trainNumber, trainName, nodeId, originStation, destinationStation, departureTime, priority, remarks } = req.body;
+    const { trainNumber, trainName, nodeId, originStation, destinationStation, viaStations, departureTime, priority, remarks } = req.body;
     const loco = await Locomotive.findOne({ nodeId });
     if (!loco) {
       return res.status(404).json({ error: `Locomotive ${nodeId} not found.` });
@@ -34,6 +34,7 @@ router.post('/', requireAuth, requireRole(ROLES.RAILWAY_BOARD), async (req, res)
       locomotiveName: loco.name,
       originStation,
       destinationStation,
+      viaStations: viaStations || '',
       departureTime: new Date(departureTime),
       priority: priority || 'EXPRESS',
       scheduledBy: req.user._id,

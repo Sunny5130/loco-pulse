@@ -5,6 +5,7 @@ import TelemetryPanel from './components/TelemetryPanel';
 import WorkflowBoard from './components/WorkflowBoard';
 import SchedulesPanel from './components/SchedulesPanel';
 import BoardCommandCenter from './components/BoardCommandCenter';
+import CommandLanding from './components/CommandLanding';
 import SupervisorHub from './components/SupervisorHub';
 import DepotAndEngineerHub from './components/DepotAndEngineerHub';
 import DepotWorkQueue from './components/DepotWorkQueue';
@@ -379,6 +380,10 @@ export default function App() {
   // Maintenance spend is a Board-level question: which zone, depot and
   // locomotive the money went on.
   const canViewCostTab = user.role === 'RAILWAY_BOARD';
+  // The Board lands on the control dashboard; the detailed zone console, the
+  // maintenance history and the scheduling queue sit one click away behind the
+  // Board Command tab, so the landing screen stays readable.
+  const canViewBoardTab = user.role === 'RAILWAY_BOARD';
   // Railway Board Management does not take part in ticket conversations — it
   // reads the request trail and schedules trains — so it gets no Messages page.
   const canViewChatTab = user.role !== 'RAILWAY_BOARD';
@@ -460,6 +465,7 @@ export default function App() {
     (!canViewRepairsTab && activeTab === 'repairs') ||
     (!canViewChatTab && activeTab === 'chat') ||
     (!canViewCostTab && activeTab === 'costs') ||
+    (!canViewBoardTab && activeTab === 'board') ||
     (!canViewTrackingTab && activeTab === 'workflow')
       ? 'overview'
       : activeTab;
@@ -467,19 +473,29 @@ export default function App() {
   return (
     <div className="app-shell">
       <header className="topbar">
-        <div className="brand">
+        {/* The masthead doubles as the way home: the Board's landing screen is
+            the control dashboard, which no longer shares a tab with the Board
+            Command console. */}
+        <button
+          type="button"
+          className="brand brand-home"
+          onClick={() => setActiveTab('overview')}
+          title="Back to dashboard"
+        >
           <img src="/locopulse-emblem.jpeg" alt="LocoPulse Emblem" />
-          <div>
+          <div style={{ textAlign: 'left' }}>
             <div className="brand-title">LocoPulse</div>
             <div className="brand-sub">Intelligent Railways</div>
           </div>
-        </div>
+        </button>
 
         <nav className="nav-tabs">
+          {/* For the Board this opens the zone console, which is no longer on
+              the landing screen; every other role still lands on its own hub. */}
           <button
             type="button"
-            className={`nav-tab ${effectiveTab === 'overview' ? 'active' : ''}`}
-            onClick={() => setActiveTab('overview')}
+            className={`nav-tab ${effectiveTab === (canViewBoardTab ? 'board' : 'overview') ? 'active' : ''}`}
+            onClick={() => setActiveTab(canViewBoardTab ? 'board' : 'overview')}
           >
             <LayoutDashboard size={15} /> {overviewLabel}
           </button>
@@ -606,6 +622,17 @@ export default function App() {
 
       <main className="main-content">
         {effectiveTab === 'overview' && user.role === 'RAILWAY_BOARD' && (
+          <CommandLanding
+            user={user}
+            config={config}
+            locomotives={locomotives}
+            requests={requests}
+            analytics={analytics}
+            onNavigateTab={setActiveTab}
+          />
+        )}
+
+        {effectiveTab === 'board' && canViewBoardTab && (
           <BoardCommandCenter
             user={user}
             config={config}

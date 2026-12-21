@@ -28,6 +28,12 @@ const trainScheduleSchema = new mongoose.Schema(
       type: String,
       required: true,
     },
+    /** Junction(s) the working is routed through, e.g. "Narnaul". */
+    viaStations: {
+      type: String,
+      trim: true,
+      default: '',
+    },
     departureTime: {
       type: Date,
       required: true,

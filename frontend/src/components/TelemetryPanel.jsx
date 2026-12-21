@@ -5,6 +5,7 @@ import ReadingsLogTable from './ReadingsLogTable';
 import TelemetryTrendChart from './TelemetryTrendChart';
 import { getParamStatus } from '../lib/telemetry';
 import { isAwaitingAssignment, locoPostingLabel } from '../lib/fleet';
+import { routeForNode } from '../lib/trainRoutes';
 import { useTelemetryRange } from '../lib/useTelemetryRange';
 import {
   Activity,
@@ -522,6 +523,18 @@ MQTT Topic: locopulse/LOCO-01/traction_motor`}</pre>
               <div style={{ fontWeight: 700, fontSize: '0.94rem', color: 'var(--text)', marginTop: 6 }}>
                 {loco.name}
               </div>
+              {routeForNode(loco.nodeId) && (
+                <div
+                  style={{
+                    fontSize: '0.74rem',
+                    fontWeight: 600,
+                    color: 'var(--navy)',
+                    marginTop: 3,
+                  }}
+                >
+                  {routeForNode(loco.nodeId).trainNumber} · {routeForNode(loco.nodeId).trainName}
+                </div>
+              )}
               <div style={{ fontSize: '0.75rem', color: 'var(--muted)', marginTop: 2 }}>
                 {locoPostingLabel(loco)}
               </div>
@@ -554,9 +567,9 @@ MQTT Topic: locopulse/LOCO-01/traction_motor`}</pre>
                 <span className={`status-badge status-${selectedSubStatus}`}>
                   {activeSpec?.label || selectedSubsystem}: {selectedSubStatus}
                 </span>
-                {selectedLoco.isPhysicalTractionNode && selectedSubsystem === 'traction_motor' && (
+                {selectedLoco.isPhysicalTractionNode && selectedSubsystem === 'traction_motor' && selectedLoco.esp32Online && (
                   <span className="status-badge status-INFO">
-                    {selectedLoco.esp32Online ? 'ESP32 Connected' : 'ESP32 Bench Node'}
+                    ESP32 Connected
                   </span>
                 )}
               </div>

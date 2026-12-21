@@ -70,13 +70,12 @@ export function isAwaitingAssignment(loco) {
 }
 
 /**
- * One line placing a node in the organisation rather than on the map:
- * "Haryana • Kalka Loco Shed" — the state it is posted to and the shed that
- * maintains it. The yard it happens to be standing in changes with every
- * movement and tells nobody who is responsible for the machine, so the posting
- * is what the dashboards carry.
+ * One line placing a node in the organisation rather than on the map: the
+ * state it is posted to, e.g. "Haryana". The shed used to be appended, but a
+ * fleet card is read for which zone owns the machine — the shed is already on
+ * the detail header, where it belongs, and repeating it only crowded the row.
  */
 export function locoPostingLabel(loco) {
   if (!loco) return '';
-  return [loco.state, loco.nearestDepot].filter(Boolean).join(' • ');
+  return loco.state || '';
 }
