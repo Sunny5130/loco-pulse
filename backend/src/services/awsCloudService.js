@@ -58,8 +58,26 @@ export function mapAwsSeverity(status) {
   const s = String(status || '').toUpperCase();
   if (s === 'CRITICAL') return 'CRITICAL';
   if (s === 'WARNING') return 'WARNING';
+  // A forecast tier: the reading is still inside its limits, but the cloud
+  // expects it to cross one. It is not a condition anybody can measure right
+  // now, so it never stands in for a current status — see toConditionStatus.
+  if (s === 'PREDICTIVE') return 'PREDICTIVE';
   if (s === 'HEALTHY' || s === 'NORMAL') return 'NORMAL';
   return 'UNKNOWN';
+}
+
+/**
+ * The same severity, reduced to what a stored condition may be.
+ *
+ * `Locomotive.subsystems.status` and `TelemetryReading.severity` only accept
+ * NORMAL / WARNING / CRITICAL (/ UNKNOWN), and a locomotive with a prediction
+ * against it is healthy until the prediction comes true — which is exactly what
+ * a predictive alert says. Letting PREDICTIVE through would both mis-state the
+ * machine's condition and fail schema validation on save, taking the whole
+ * sync down with it.
+ */
+function toConditionStatus(severity) {
+  return severity === 'PREDICTIVE' ? 'NORMAL' : severity;
 }
 
 function getBaseUrl() {
@@ -200,16 +218,18 @@ function extractParameterStatuses(sub) {
  * shows as such.
  */
 export function resolveSubsystemStatus(sub) {
-  const direct = mapAwsSeverity(sub?.status);
+  const direct = toConditionStatus(mapAwsSeverity(sub?.status));
   if (direct !== 'UNKNOWN') return direct;
 
-  const rule = mapAwsSeverity(ruleAssessmentOf(sub)?.status);
+  const rule = toConditionStatus(mapAwsSeverity(ruleAssessmentOf(sub)?.status));
   if (rule !== 'UNKNOWN') return rule;
 
   const states = Object.values(extractParameterStatuses(sub));
   if (states.includes('CRITICAL')) return 'CRITICAL';
   if (states.includes('WARNING')) return 'WARNING';
-  if (states.includes('NORMAL')) return 'NORMAL';
+  // A parameter under a prediction is still reading inside its limits, so the
+  // subsystem roll-up stays NORMAL; the forecast is carried by the alert.
+  if (states.includes('NORMAL') || states.includes('PREDICTIVE')) return 'NORMAL';
   return 'UNKNOWN';
 }
 
@@ -234,18 +254,46 @@ export function alertSubsystem(alert) {
 }
 
 /**
+ * A forecast alert: the cloud expects a parameter to cross a threshold, but it
+ * has not crossed one yet. AWS declares it through `alert_type`, and reports
+ * the tier in the same `current_status` / `peak_severity` fields as every other
+ * alert, so either is enough to recognise it.
+ */
+const PREDICTIVE_ALERT_TYPES = new Set(['PREDICTIVE', 'PREDICTION', 'PREDICTIVE_WARNING']);
+
+export function isPredictiveAlert(alert) {
+  if (PREDICTIVE_ALERT_TYPES.has(String(alert?.alert_type || '').toUpperCase())) return true;
+  return (
+    mapAwsSeverity(alert?.current_status) === 'PREDICTIVE' ||
+    mapAwsSeverity(alert?.peak_severity) === 'PREDICTIVE'
+  );
+}
+
+/** An alert still open on the cloud, as opposed to resolved/expired/superseded. */
+export function isActiveAlert(alert) {
+  return String(alert?.lifecycle_status || '').toUpperCase() === 'ACTIVE';
+}
+
+/**
  * The severity a ticket should carry for this alert.
  *
  * A correlated incident stays ACTIVE while its evidence cools off, so
  * `current_status` reads HEALTHY on incidents that are still open. The level
  * the incident actually reached is `peak_severity`, which is what the depot
  * has to act on.
+ *
+ * PREDICTIVE sits below both: it only stands when neither field reports a
+ * condition that has actually gone abnormal, so an incident that was once a
+ * forecast and has since crossed its threshold still reports WARNING or
+ * CRITICAL, and still gets a ticket filed for it automatically.
  */
 export function alertSeverity(alert) {
   const current = mapAwsSeverity(alert?.current_status);
   if (current === 'CRITICAL' || current === 'WARNING') return current;
   const peak = mapAwsSeverity(alert?.peak_severity);
-  return peak === 'CRITICAL' || peak === 'WARNING' ? peak : 'NORMAL';
+  if (peak === 'CRITICAL' || peak === 'WARNING') return peak;
+  if (isPredictiveAlert(alert)) return 'PREDICTIVE';
+  return 'NORMAL';
 }
 
 /** AWS sends plain-ASCII units ("C"); the register and the UI show "°C". */
@@ -286,7 +334,9 @@ function alertReadings(alert, subsystem) {
     : [
         {
           parameter: alert?.parameter,
-          observed_value: alert?.observed_value,
+          // A predictive alert reports the reading it took as `current_value`;
+          // a rule breach reports it as `observed_value`.
+          observed_value: alert?.observed_value ?? alert?.current_value,
           threshold: alert?.threshold,
           direction: alert?.direction,
           unit: alert?.unit,
@@ -309,6 +359,24 @@ function alertReadings(alert, subsystem) {
  *   "Gearbox lubrication loss — Oil Level 45.98 % below 60 %, Vibration …"
  */
 export function describeAlert(alert, subsystem) {
+  const faultLabel = humanize(alert?.fault_code) || humanize(subsystem);
+
+  // A forecast reads the other way round: nothing has been breached yet, so the
+  // line states the reading, where it is heading and how long that leaves.
+  if (isPredictiveAlert(alert)) {
+    const spec = registerParameter(alert?.subsystem || subsystem, alert?.parameter);
+    const unit = alert?.unit || spec?.unit;
+    const label = spec?.label || humanize(alert?.parameter) || 'Reading';
+    const eta = Number(alert?.estimated_remaining_seconds);
+    const parts = [
+      `now ${formatReading(alert?.current_value ?? alert?.observed_value, unit)}`,
+      `predicted ${formatReading(alert?.predicted_value, unit)}`,
+      `threshold ${formatReading(alert?.threshold, unit)}`,
+      Number.isFinite(eta) && eta > 0 ? `≈${Math.round(eta)}s to crossing` : '',
+    ].filter(Boolean);
+    return `${faultLabel || 'Predicted fault'} (predicted) — ${label} ${parts.join(', ')}`;
+  }
+
   const readings = alertReadings(alert, subsystem);
   const parts = readings.map((row) => {
     const spec = registerParameter(row.subsystem || subsystem, row.parameter);
@@ -321,7 +389,6 @@ export function describeAlert(alert, subsystem) {
     )}`;
   });
 
-  const faultLabel = humanize(alert?.fault_code) || humanize(subsystem);
   if (parts.length === 0) return `${faultLabel} (${alertSeverity(alert).toLowerCase()})`;
   return isCorrelatedAlert(alert) ? `${faultLabel} — ${parts.join(', ')}` : parts.join(', ');
 }
@@ -475,11 +542,193 @@ function generateTicketCode() {
   return `LP-${stamp}-${rand}`;
 }
 
+/** The rule engine files its own tickets; a person filing one is named instead. */
+const RULE_ENGINE_ACTOR = {
+  actorName: 'AWS Cloud Rule Engine (ap-southeast-2)',
+  actorRole: 'SYSTEM',
+};
+
+/**
+ * File one ticket for a group of AWS alerts raised on the same locomotive and
+ * subsystem.
+ *
+ * Returns the created ticket, or null when the locomotive is unknown to us or
+ * that subsystem already has a ticket open — one job is one work order,
+ * however many windows the cloud keeps reporting it in.
+ */
+async function fileTicketForAlertGroup({
+  nodeId,
+  subsystem,
+  alerts,
+  severity,
+  actor = RULE_ENGINE_ACTOR,
+  noteLead = 'AWS active incident detected',
+}) {
+  const existingOpen = await MaintenanceRequest.findOne({
+    nodeId,
+    subsystem,
+    status: { $ne: WORKFLOW_STATUS.SCHEDULED },
+  });
+  if (existingOpen) return null;
+
+  const loco = await Locomotive.findOne({ nodeId });
+  if (!loco) return null;
+
+  const faultSummary = alerts.map((a) => describeAlert(a, subsystem)).join('; ');
+  const incidentId = alerts.find((a) => a.incident_id)?.incident_id || '';
+  const faultCode = alerts.find((a) => a.fault_code)?.fault_code || '';
+  const possibleCauses = [
+    ...new Set(alerts.flatMap((a) => (Array.isArray(a.possible_causes) ? a.possible_causes : []))),
+  ];
+  const recommendation = [
+    ...new Set(alerts.map((a) => a.maintenance_recommendation).filter(Boolean)),
+  ].join(' ');
+
+  // Taken before the ticket is written, so the card on the ticket always
+  // shows the assessment that went with this alert.
+  const healthSnapshot = await captureHealthSnapshot(loco.nodeId, subsystem);
+
+  const ticket = await MaintenanceRequest.create({
+    ticketCode: generateTicketCode(),
+    healthSnapshot,
+    nodeId: loco.nodeId,
+    locomotiveName: loco.name,
+    state: loco.state,
+    zoneCode: loco.zoneCode,
+    trainLocation: loco.currentLocation,
+    workshopDepot: loco.nearestDepot,
+    subsystem,
+    requiredSpecialty: SUBSYSTEM_TO_SPECIALTY[subsystem],
+    severity,
+    source: 'AWS_CLOUD',
+    faultSummary,
+    awsIncidentId: incidentId,
+    faultCode,
+    possibleCauses,
+    maintenanceRecommendation: recommendation,
+    // The values that actually tripped the rule, with the subsystem's last
+    // known readings underneath for anything the incident did not cite.
+    triggerReadings: {
+      ...(loco.subsystems?.[subsystem]?.latestValues || {}),
+      ...triggerReadingsFrom(alerts, subsystem),
+    },
+    status: WORKFLOW_STATUS.DETECTED,
+    history: [
+      {
+        ...actor,
+        status: WORKFLOW_STATUS.DETECTED,
+        note:
+          `${noteLead} (${severity}): ${faultSummary}` +
+          (possibleCauses.length > 0 ? ` · Possible causes: ${possibleCauses.join(', ')}` : '') +
+          (recommendation ? ` · ${recommendation}` : ''),
+        timestamp: new Date(),
+      },
+    ],
+  });
+
+  if (loco.operationalStatus === 'ACTIVE' || loco.operationalStatus === 'SCHEDULED') {
+    loco.operationalStatus = 'MAINTENANCE_REQUIRED';
+    await loco.save();
+  }
+
+  wsHub.broadcast('MAINTENANCE_REQUEST_CREATED', ticket);
+  return ticket;
+}
+
+/**
+ * Raise a ticket by hand for one AWS incident, by incident id.
+ *
+ * This is the path behind the dashboard's "Create Maintenance Ticket" button on
+ * a predictive alert: automatic ticketing deliberately stays restricted to
+ * WARNING and CRITICAL, so a forecast only becomes a work order when somebody
+ * decides it should. The incident is read back from AWS here rather than taken
+ * from the browser, so the ticket always carries the cloud's own evidence.
+ *
+ * A forecast is filed as WARNING — the ticket severity field only carries
+ * WARNING or CRITICAL, and a prediction is the milder of the two.
+ */
+export async function resolveAwsIncident(incidentId) {
+  const id = String(incidentId || '').trim();
+  if (!id) {
+    const err = new Error('An incident id is required.');
+    err.status = 400;
+    throw err;
+  }
+
+  const existing = await MaintenanceRequest.findOne({ awsIncidentId: id });
+  if (existing) return { incidentId: id, existingTicket: existing };
+
+  const data = await fetchAwsAlerts({ limit: 60 });
+  const alerts = (data?.alerts || []).filter((a) => a.incident_id === id);
+  if (alerts.length === 0) {
+    const err = new Error('That incident is no longer published by the cloud.');
+    err.status = 404;
+    throw err;
+  }
+  if (!alerts.some(isActiveAlert)) {
+    const err = new Error('That incident is no longer active — nothing to raise.');
+    err.status = 409;
+    throw err;
+  }
+
+  const subsystem = alerts.map(alertSubsystem).find(Boolean);
+  if (!subsystem) {
+    const err = new Error('That incident does not name a subsystem we monitor.');
+    err.status = 422;
+    throw err;
+  }
+
+  const nodeId = toLocalNodeId(alerts[0].locomotive_id);
+  const locomotive = await Locomotive.findOne({ nodeId });
+  if (!locomotive) {
+    const err = new Error(`${nodeId} is not a locomotive on this platform.`);
+    err.status = 404;
+    throw err;
+  }
+
+  return {
+    incidentId: id,
+    existingTicket: null,
+    alerts,
+    nodeId,
+    subsystem,
+    locomotive,
+    severity: alerts.some((a) => alertSeverity(a) === 'CRITICAL') ? 'CRITICAL' : 'WARNING',
+    predicted: alerts.every(isPredictiveAlert),
+  };
+}
+
+/** File the ticket for an incident already resolved by resolveAwsIncident. */
+export async function createTicketForIncident(incident, actor = RULE_ENGINE_ACTOR) {
+  const { alerts, nodeId, subsystem, severity, predicted } = incident;
+
+  const ticket = await fileTicketForAlertGroup({
+    nodeId,
+    subsystem,
+    alerts,
+    severity,
+    actor,
+    noteLead: predicted
+      ? 'Raised from an AWS predictive alert before any threshold was crossed'
+      : 'Raised by hand from an AWS incident',
+  });
+
+  if (!ticket) {
+    const err = new Error(
+      `A maintenance request for the ${subsystem.replace(/_/g, ' ')} on ${nodeId} is already open.`
+    );
+    err.status = 409;
+    throw err;
+  }
+
+  return ticket;
+}
+
 async function createMaintenanceTicketsFromAlerts(alerts = []) {
+  // Automatic ticketing stays restricted to confirmed abnormal conditions.
+  // PREDICTIVE alerts are shown on the dashboard and ticketed only on request.
   const activeAlerts = alerts.filter(
-    (a) =>
-      String(a.lifecycle_status || '').toUpperCase() === 'ACTIVE' &&
-      ['WARNING', 'CRITICAL'].includes(alertSeverity(a))
+    (a) => isActiveAlert(a) && ['WARNING', 'CRITICAL'].includes(alertSeverity(a))
   );
   if (activeAlerts.length === 0) return;
 
@@ -507,78 +756,13 @@ async function createMaintenanceTicketsFromAlerts(alerts = []) {
 
   for (const [key, groupAlerts] of grouped.entries()) {
     const [nodeId, subsystem] = key.split('::');
-    const existingOpen = await MaintenanceRequest.findOne({
+    const hasCritical = groupAlerts.some((a) => alertSeverity(a) === 'CRITICAL');
+    await fileTicketForAlertGroup({
       nodeId,
       subsystem,
-      status: { $ne: WORKFLOW_STATUS.SCHEDULED },
+      alerts: groupAlerts,
+      severity: hasCritical ? 'CRITICAL' : 'WARNING',
     });
-    if (existingOpen) continue;
-
-    const loco = await Locomotive.findOne({ nodeId });
-    if (!loco) continue;
-
-    const hasCritical = groupAlerts.some((a) => alertSeverity(a) === 'CRITICAL');
-    const severity = hasCritical ? 'CRITICAL' : 'WARNING';
-
-    const faultSummary = groupAlerts.map((a) => describeAlert(a, subsystem)).join('; ');
-    const incidentId = groupAlerts.find((a) => a.incident_id)?.incident_id || '';
-    const faultCode = groupAlerts.find((a) => a.fault_code)?.fault_code || '';
-    const possibleCauses = [
-      ...new Set(groupAlerts.flatMap((a) => (Array.isArray(a.possible_causes) ? a.possible_causes : []))),
-    ];
-    const recommendation = [
-      ...new Set(groupAlerts.map((a) => a.maintenance_recommendation).filter(Boolean)),
-    ].join(' ');
-
-    // Taken before the ticket is written, so the card on the ticket always
-    // shows the assessment that went with this alert.
-    const healthSnapshot = await captureHealthSnapshot(loco.nodeId, subsystem);
-
-    const ticket = await MaintenanceRequest.create({
-      ticketCode: generateTicketCode(),
-      healthSnapshot,
-      nodeId: loco.nodeId,
-      locomotiveName: loco.name,
-      state: loco.state,
-      zoneCode: loco.zoneCode,
-      trainLocation: loco.currentLocation,
-      workshopDepot: loco.nearestDepot,
-      subsystem,
-      requiredSpecialty: SUBSYSTEM_TO_SPECIALTY[subsystem],
-      severity,
-      source: 'AWS_CLOUD',
-      faultSummary,
-      awsIncidentId: incidentId,
-      faultCode,
-      possibleCauses,
-      maintenanceRecommendation: recommendation,
-      // The values that actually tripped the rule, with the subsystem's last
-      // known readings underneath for anything the incident did not cite.
-      triggerReadings: {
-        ...(loco.subsystems?.[subsystem]?.latestValues || {}),
-        ...triggerReadingsFrom(groupAlerts, subsystem),
-      },
-      status: WORKFLOW_STATUS.DETECTED,
-      history: [
-        {
-          status: WORKFLOW_STATUS.DETECTED,
-          actorName: 'AWS Cloud Rule Engine (ap-southeast-2)',
-          actorRole: 'SYSTEM',
-          note:
-            `AWS active incident detected (${severity}): ${faultSummary}` +
-            (possibleCauses.length > 0 ? ` · Possible causes: ${possibleCauses.join(', ')}` : '') +
-            (recommendation ? ` · ${recommendation}` : ''),
-          timestamp: new Date(),
-        },
-      ],
-    });
-
-    if (loco.operationalStatus === 'ACTIVE' || loco.operationalStatus === 'SCHEDULED') {
-      loco.operationalStatus = 'MAINTENANCE_REQUIRED';
-      await loco.save();
-    }
-
-    wsHub.broadcast('MAINTENANCE_REQUEST_CREATED', ticket);
   }
 }
 
@@ -625,11 +809,14 @@ export async function syncFromAwsCloud(force = false) {
         totalAlerts: alertsData.total_alerts ?? alertList.length,
         // Counts come from AWS itself: the response is a page of `limit`
         // alerts, so counting the page would under-report the fleet.
-        activeAlerts:
-          alertsData.active_alert_count ??
-          alertList.filter((a) => String(a.lifecycle_status).toUpperCase() === 'ACTIVE').length,
+        activeAlerts: alertsData.active_alert_count ?? alertList.filter(isActiveAlert).length,
         correlatedAlerts:
           alertsData.correlated_alert_count ?? alertList.filter(isCorrelatedAlert).length,
+        // Forecasts that are still open. They never raise a ticket on their
+        // own, so this is the only count that tells the dashboard they exist.
+        predictiveAlerts:
+          alertsData.predictive_alert_count ??
+          alertList.filter((a) => isPredictiveAlert(a) && isActiveAlert(a)).length,
         alerts: alertList,
       };
 
@@ -768,7 +955,13 @@ export async function archiveReadings(readings = []) {
       update: {
         $set: {
           metrics: r.metrics,
-          severity: r.severity === 'UNKNOWN' ? 'NORMAL' : r.severity || 'NORMAL',
+          // The archive stores measured conditions only: an UNKNOWN roll-up or
+          // a forecast tier is filed as NORMAL, which is what the readings in
+          // the row actually say.
+          severity:
+            r.severity === 'UNKNOWN' || r.severity === 'PREDICTIVE'
+              ? 'NORMAL'
+              : r.severity || 'NORMAL',
           anomalies: r.anomalies || [],
           source: 'AWS_CLOUD',
           protocol: r.protocol === 'ESP32 → AWS IoT' ? 'ESP32_AWS_IOT' : 'AWS_HTTP',
@@ -823,7 +1016,9 @@ export async function fetchAwsHistory(nodeId, subsystem, limit = 20) {
       w.rule_status ||
       w.status ||
       (Array.isArray(w.suspected_faults) && w.suspected_faults.length > 0 ? 'WARNING' : 'HEALTHY');
-    const severity = mapAwsSeverity(ruleStatus);
+    // A history row is a window that was measured, so it carries a measured
+    // condition; a forecast tier belongs to an alert, not to a past reading.
+    const severity = toConditionStatus(mapAwsSeverity(ruleStatus));
     return {
       _id: w.message_id || `${awsId}-${subKey}-${idx}`,
       nodeId: toLocalNodeId(awsId),
@@ -877,6 +1072,7 @@ export function getAwsCloudStatus() {
     fleetSummary: lastFleetSummary,
     activeAlertsCount: lastAlertsSummary?.activeAlerts ?? 0,
     correlatedAlertsCount: lastAlertsSummary?.correlatedAlerts ?? 0,
+    predictiveAlertsCount: lastAlertsSummary?.predictiveAlerts ?? 0,
     totalAlertsCount: lastAlertsSummary?.totalAlerts ?? 0,
   };
 }

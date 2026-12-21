@@ -129,12 +129,30 @@ export const api = {
         format,
       }).toString()}`
     ),
+  // The whole AWS alert feed — predictive, warning and critical together.
+  // 60 is the API's page maximum, and the open incidents have to be in the page
+  // we read, so the dashboard always asks for the full page.
+  getAwsAlerts: ({ nodeId, limit = 60 } = {}) =>
+    request(
+      `/telemetry/aws-alerts?${new URLSearchParams({
+        ...(nodeId ? { nodeId } : {}),
+        limit: String(limit),
+      }).toString()}`
+    ),
   triggerFault: (body) => request('/telemetry/trigger-fault', { method: 'POST', body: JSON.stringify(body) }),
   ingestTelemetry: (body) => request('/telemetry/ingest', { method: 'POST', body: JSON.stringify(body) }),
   setSimulatorConfig: (body) =>
     request('/telemetry/simulator/config', { method: 'POST', body: JSON.stringify(body) }),
 
   getRequests: (scope) => request(`/maintenance${scope ? `?scope=${scope}` : ''}`),
+  // Raise a ticket from an AWS incident the cloud filed none for — a predictive
+  // alert. Only the incident id is sent: the server reads the incident back from
+  // AWS so the ticket carries the cloud's own evidence, not the browser's.
+  createTicketFromAlert: (incidentId) =>
+    request('/maintenance/from-aws-alert', {
+      method: 'POST',
+      body: JSON.stringify({ incidentId }),
+    }),
   reserveRequest: (id, note) =>
     request(`/maintenance/${id}/reserve`, { method: 'POST', body: JSON.stringify({ note }) }),
   dispatchToAms: (id, body) =>

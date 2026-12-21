@@ -12,6 +12,11 @@ import { TrainSchedule } from '../models/TrainSchedule.js';
 import { requireAuth, requireRole } from '../middleware/auth.js';
 import { wsHub } from '../services/wsService.js';
 import { postSystemMessage } from '../services/chatService.js';
+import {
+  createTicketForIncident,
+  isAwsCloudEnabled,
+  resolveAwsIncident,
+} from '../services/awsCloudService.js';
 
 const router = express.Router();
 
@@ -209,6 +214,56 @@ router.get('/analytics', requireAuth, async (req, res) => {
     res.status(500).json({ error: err.message });
   }
 });
+
+/**
+ * Raise a maintenance request by hand from an AWS incident — the path behind
+ * "Create Maintenance Ticket" on a predictive alert card.
+ *
+ * The cloud files tickets for WARNING and CRITICAL on its own. A PREDICTIVE
+ * alert is a forecast and deliberately files none, so this is how a supervisor
+ * acts on one early. Only the incident id crosses the wire: the incident, its
+ * locomotive, its subsystem and its severity are all read back from AWS, so the
+ * browser cannot invent a work order.
+ */
+router.post(
+  '/from-aws-alert',
+  requireAuth,
+  requireRole(ROLES.MAINTENANCE_SUPERVISOR, ROLES.RAILWAY_BOARD),
+  async (req, res) => {
+    try {
+      if (!isAwsCloudEnabled()) {
+        return res.status(400).json({ error: 'AWS Cloud mode is not active.' });
+      }
+
+      const incident = await resolveAwsIncident(req.body?.incidentId);
+      if (incident.existingTicket) {
+        return res.json({ request: incident.existingTicket, alreadyFiled: true });
+      }
+
+      // A Supervisor may only raise work in their own state; the Board may
+      // raise it anywhere. Checked after the lookup, because only AWS can say
+      // which locomotive — and therefore which state — the incident belongs to.
+      if (
+        req.user.role === ROLES.MAINTENANCE_SUPERVISOR &&
+        incident.locomotive.state !== req.user.state
+      ) {
+        return res.status(403).json({
+          error: `That locomotive is posted to ${incident.locomotive.state}, outside your ${req.user.state} zone.`,
+        });
+      }
+
+      const ticket = await createTicketForIncident(incident, {
+        actorId: req.user._id,
+        actorName: req.user.name,
+        actorRole: req.user.role,
+      });
+
+      return res.status(201).json({ request: ticket, alreadyFiled: false });
+    } catch (err) {
+      return res.status(err.status || 500).json({ error: err.message });
+    }
+  }
+);
 
 /**
  * Step 1 (Supervisor): Maintenance Supervisor reserves a detected issue in their state.

@@ -3,6 +3,7 @@ import { api } from '../api';
 import { cleanFaultSummary, formatDetectedAt, formatRepairCost } from '../lib/faultText';
 import AlertExplanationPanel from './AlertExplanationPanel';
 import HealthAssessmentCard from './HealthAssessmentCard';
+import PredictiveAlertPanel from './PredictiveAlertPanel';
 import { isAwaitingAssignment } from '../lib/fleet';
 import {
   AlertTriangle,
@@ -99,6 +100,10 @@ export default function SupervisorHub({
     () => locomotives.filter((l) => l.state === user.state),
     [locomotives, user.state]
   );
+
+  // The zone's own locomotives, as the set the predictive alert feed is scoped
+  // to: a Supervisor is shown forecasts for the trains they are answerable for.
+  const zoneNodeIds = useMemo(() => new Set(zoneLocos.map((l) => l.nodeId)), [zoneLocos]);
 
   const zoneTickets = useMemo(
     () => requests.filter((t) => t.state === user.state),
@@ -456,6 +461,18 @@ export default function SupervisorHub({
           </div>
         </div>
       </div>
+
+      {/* Faults the cloud expects on this zone's locomotives but which have not
+          happened yet. They file no ticket automatically, so the Supervisor
+          decides whether one is worth raising early — and they are shown
+          whatever the locomotive's current health reads. */}
+      <PredictiveAlertPanel
+        config={config}
+        locomotives={zoneLocos}
+        nodeIds={zoneNodeIds}
+        canCreateTicket
+        onTicketCreated={onRefresh}
+      />
 
       {/* Zone Action & Decision Desk */}
       <div className="card animate-in" style={{ borderLeft: '5px solid var(--navy)' }}>

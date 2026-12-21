@@ -8,6 +8,10 @@
   --red-soft: #fff5f5;
   --amber: #d97706;
   --amber-soft: #fffbeb;
+  /* The predictive tier sits below WARNING: yellow for a fault that is only
+     forecast, against amber for one that has actually been measured. */
+  --yellow: #ca8a04;
+  --yellow-soft: #fefce8;
   --green: #15803d;
   --green-soft: #f0fdf4;
   --blue: #1d4ed8;
@@ -385,6 +389,13 @@ input, select, textarea {
   border: 1px solid #fecaca;
 }
 
+/* A forecast, not a measured condition — yellow, one step below WARNING. */
+.status-PREDICTIVE {
+  background: var(--yellow-soft);
+  color: #a16207;
+  border: 1px solid #fde047;
+}
+
 .status-INFO, .status-ASSIGNED_TO_AMS, .status-ASSIGNED_TO_ENGINEER, .status-REPAIR_COMPLETED, .status-AMS_APPROVED, .status-IN_WORKSHOP, .status-READY_FOR_SCHEDULING {
   background: var(--blue-soft);
   color: var(--blue);
@@ -760,17 +771,307 @@ input, select, textarea {
   color: var(--navy) !important;
 }
 
-/* National Control Dashboard — Board Command beside Maintenance Cost. */
+/* National Control Dashboard — Board Command, spend and the route map in one
+   band, the map rightmost. */
 .landing-split {
   display: grid;
-  grid-template-columns: 1.15fr 1fr;
+  grid-template-columns: 1.1fr 1fr 1.15fr;
   gap: 14px;
+  /* The three cards finish level: the band reads as one row, and the map
+     grows into whatever height the tallest card sets. */
+  align-items: stretch;
 }
 
-@media (max-width: 1100px) {
+.landing-split > .card {
+  height: 100%;
+}
+
+@media (max-width: 1500px) {
+  .landing-split {
+    grid-template-columns: 1fr 1fr;
+  }
+
+  .landing-split > :last-child {
+    grid-column: 1 / -1;
+  }
+}
+
+@media (max-width: 1000px) {
   .landing-split {
     grid-template-columns: 1fr;
   }
+}
+
+/* Maintenance spend: one whole, split by subsystem. */
+.spend-total-value {
+  font-size: 1.9rem;
+  font-weight: 800;
+  color: var(--navy);
+  line-height: 1.1;
+}
+
+.spend-total-label {
+  font-size: 0.74rem;
+  color: var(--muted);
+  margin-top: 3px;
+}
+
+.spend-bar {
+  display: flex;
+  gap: 2px; /* the surface shows between blocks, so no two fills touch */
+  height: 28px;
+  margin-top: 2px;
+}
+
+.spend-seg {
+  border-radius: 4px;
+  min-width: 4px;
+  display: flex;
+  align-items: center;
+  padding-left: 7px;
+  overflow: hidden;
+}
+
+.spend-seg span {
+  font-size: 0.72rem;
+  font-weight: 800;
+  color: #fff;
+  text-shadow: 0 1px 2px rgba(15, 23, 42, 0.45);
+  white-space: nowrap;
+}
+
+.spend-legend {
+  list-style: none;
+  margin: 2px 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.spend-legend li {
+  display: grid;
+  grid-template-columns: 11px 1fr auto;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.79rem;
+}
+
+.spend-dot {
+  width: 11px;
+  height: 11px;
+  border-radius: 3px;
+}
+
+.spend-name {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.spend-value {
+  color: var(--navy);
+  font-weight: 700;
+}
+
+.spend-share {
+  color: var(--muted);
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+/* A sub-heading inside a dashboard card. */
+.panel-subhead {
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--muted);
+  margin: 0 0 7px;
+}
+
+/* Name, bar, figure — counts or amounts compared on one baseline, one hue. */
+.meter-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.meter-list li {
+  display: grid;
+  grid-template-columns: minmax(70px, 1fr) minmax(50px, 1.3fr) auto;
+  align-items: center;
+  gap: 9px;
+  font-size: 0.78rem;
+}
+
+.meter-name {
+  font-weight: 600;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.meter-track {
+  height: 8px;
+  border-radius: 999px;
+  background: #e8edf5;
+  overflow: hidden;
+}
+
+.meter-fill {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  background: var(--navy);
+  min-width: 4px;
+}
+
+.meter-value {
+  color: var(--navy);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.spend-foot {
+  margin-top: auto;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+  font-size: 0.74rem;
+  color: var(--muted);
+}
+
+/* The route map card, and the full-screen state it opens into. */
+.route-map-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.route-map-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.route-map-canvas {
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  overflow: hidden;
+  background: #0f172a;
+  /* Takes the slack in a stretched card, so the map ends level with the
+     tables beside it instead of leaving a gap under itself. */
+  flex: 1 1 auto;
+}
+
+.route-map-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(8, 15, 30, 0.55);
+  z-index: 3800;
+}
+
+.route-map-card.is-expanded {
+  position: fixed;
+  inset: 18px;
+  z-index: 3900;
+  margin: 0;
+  max-height: none;
+  box-shadow: 0 24px 60px rgba(8, 15, 30, 0.45);
+}
+
+.route-map-card.is-expanded .route-map-canvas {
+  flex: 1;
+  min-height: 0;
+}
+
+/* Native full screen: the card becomes the whole page, so the map takes every
+   pixel the browser gives it. */
+.route-map-card:fullscreen {
+  width: 100vw;
+  height: 100vh;
+  max-height: none;
+  margin: 0;
+  border-radius: 0;
+  background: #fff;
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.route-map-card:fullscreen .route-map-canvas {
+  flex: 1;
+  min-height: 0;
+  height: auto !important;
+}
+
+/* Route map: station names and direction arrows sit over satellite imagery,
+   which is busy and bright, so both need their own contrast. */
+.route-map-canvas .leaflet-container {
+  font-family: inherit;
+}
+
+.route-map-canvas .station-label {
+  background: rgba(15, 23, 42, 0.82);
+  border: none;
+  border-radius: 5px;
+  color: #fff;
+  font-size: 0.7rem;
+  font-weight: 700;
+  padding: 2px 6px;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.4);
+  white-space: nowrap;
+}
+
+.route-map-canvas .station-label::before {
+  display: none;
+}
+
+/* Locomotives riding the line. The body takes the route's health colour; the
+   dark outline keeps it legible over both imagery and the street map. */
+.route-map-canvas .route-train {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 24px;
+  pointer-events: none;
+  filter: drop-shadow(0 1px 3px rgba(0, 0, 0, 0.85));
+}
+
+.route-map-canvas .route-train svg {
+  width: 26px;
+  height: 20px;
+  overflow: visible;
+}
+
+.route-map-canvas .route-train svg rect,
+.route-map-canvas .route-train svg path {
+  fill: var(--route-color);
+  stroke: #0b1220;
+  stroke-width: 0.9;
+  stroke-linejoin: round;
+}
+
+.route-map-canvas .route-train svg .win {
+  fill: #0b1220;
+  stroke: none;
+}
+
+.route-map-canvas .route-train svg .wheel {
+  fill: #0b1220;
+  stroke: #e2e8f0;
+  stroke-width: 0.7;
+}
+
+.route-map-canvas .leaflet-control-attribution {
+  font-size: 0.62rem;
 }
 
 .mini-stat {
@@ -4210,4 +4511,208 @@ input, select, textarea {
 .btn-explain:hover:not(:disabled) {
   background: #a51f1f;
   box-shadow: 0 4px 12px rgba(201, 42, 42, 0.34);
+}
+
+/* =========================================================
+   Predictive Alerts
+   Forecast cards: a fault the cloud expects but which has not
+   happened yet, so nothing here files a ticket on its own.
+   ========================================================= */
+.pa-panel {
+  border-left: 5px solid var(--yellow);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.pa-panel-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.pa-panel-title {
+  margin: 0;
+  color: var(--navy);
+  font-size: 1.02rem;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.pa-panel-sub {
+  font-size: 0.79rem;
+  color: var(--muted);
+  margin-top: 3px;
+  max-width: 58ch;
+}
+
+.pa-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  font-size: 0.72rem;
+  color: var(--muted);
+}
+
+.pa-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.pa-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  display: inline-block;
+}
+
+.pa-dot-predictive { background: #facc15; }
+.pa-dot-warning { background: var(--amber); }
+.pa-dot-critical { background: var(--red); }
+
+.pa-empty {
+  font-size: 0.82rem;
+  color: var(--muted);
+  padding: 6px 2px;
+}
+
+.pa-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(290px, 1fr));
+  gap: 12px;
+}
+
+.pa-card {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  padding: 13px 14px;
+  border: 1px solid #fde047;
+  border-top: 3px solid var(--yellow);
+  border-radius: 11px;
+  background: linear-gradient(180deg, var(--yellow-soft) 0%, #ffffff 42%);
+}
+
+.pa-card-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+
+.pa-source {
+  font-size: 0.68rem;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.pa-identity {
+  font-weight: 800;
+  color: var(--navy);
+  font-size: 0.97rem;
+}
+
+.pa-sep {
+  color: #cbd5e1;
+  font-weight: 500;
+  margin: 0 2px;
+}
+
+.pa-headline {
+  font-size: 0.85rem;
+  color: var(--text);
+}
+
+.pa-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 9px 10px;
+  border-radius: 9px;
+  background: #ffffff;
+  border: 1px solid var(--border);
+}
+
+.pa-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 10px;
+  font-size: 0.79rem;
+}
+
+.pa-row-label {
+  color: var(--muted);
+}
+
+.pa-row-value {
+  font-family: 'JetBrains Mono', Consolas, monospace;
+  font-weight: 600;
+  color: var(--navy);
+  white-space: nowrap;
+}
+
+.pa-condition {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.78rem;
+  font-weight: 600;
+  padding: 5px 9px;
+  border-radius: 7px;
+  align-self: flex-start;
+}
+
+.pa-condition-NORMAL { background: var(--green-soft); color: var(--green); }
+.pa-condition-WARNING { background: var(--amber-soft); color: #b45309; }
+.pa-condition-CRITICAL { background: var(--red-soft); color: var(--red); }
+.pa-condition-UNKNOWN { background: #f1f5f9; color: #475569; }
+
+.pa-recommendation {
+  font-size: 0.79rem;
+  color: var(--text);
+  background: #f8fafc;
+  border-left: 3px solid var(--navy-soft);
+  border-radius: 0 7px 7px 0;
+  padding: 8px 10px;
+}
+
+.pa-rec-title {
+  font-weight: 700;
+  color: var(--navy);
+  margin-bottom: 2px;
+}
+
+.pa-result {
+  font-size: 0.78rem;
+  color: var(--green);
+  background: var(--green-soft);
+  border: 1px solid #bbf7d0;
+  border-radius: 7px;
+  padding: 7px 9px;
+}
+
+.pa-result-error {
+  color: var(--red);
+  background: var(--red-soft);
+  border-color: #fecaca;
+}
+
+.pa-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: auto;
+  padding-top: 2px;
+}
+
+@media (max-width: 640px) {
+  .pa-grid { grid-template-columns: 1fr; }
 }

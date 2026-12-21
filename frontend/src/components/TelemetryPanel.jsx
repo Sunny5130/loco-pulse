@@ -1,6 +1,7 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { api, API_BASE } from '../api';
 import AreaSparkline from './AreaSparkline';
+import PredictiveAlertPanel from './PredictiveAlertPanel';
 import ReadingsLogTable from './ReadingsLogTable';
 import TelemetryTrendChart from './TelemetryTrendChart';
 import { getParamStatus } from '../lib/telemetry';
@@ -174,6 +175,19 @@ export default function TelemetryPanel({
 
   const selectedLoco = locomotives.find((l) => l.nodeId === selectedNodeId) || locomotives[0];
   const register = config?.parameterRegister || {};
+
+  // Predictive alerts are scoped to the same fleet this console already shows,
+  // so a depot or an engineer is not warned about somebody else's locomotive.
+  const visibleNodeIds = useMemo(
+    () => new Set(locomotives.map((l) => l.nodeId)),
+    [locomotives]
+  );
+
+  /** "View Trend" on an alert card: point this console at that reading. */
+  function handleViewTrend(nodeId, subsystem) {
+    setSelectedNodeId(nodeId);
+    if (subsystem) setSelectedSubsystem(subsystem);
+  }
 
   useEffect(() => {
     if (!selectedLoco?.nodeId) return;
@@ -493,6 +507,19 @@ MQTT Topic: locopulse/LOCO-01/traction_motor`}</pre>
           )}
         </div>
       )}
+
+      {/* Forecast faults on this console's fleet. Shown independently of each
+          locomotive's current health: a healthy train with a prediction against
+          it is exactly the one worth flagging. Only the Board raises a work
+          order from here — a depot acts through its Supervisor. */}
+      <PredictiveAlertPanel
+        config={config}
+        locomotives={locomotives}
+        nodeIds={visibleNodeIds}
+        canCreateTicket={user?.role === 'RAILWAY_BOARD'}
+        onViewTrend={handleViewTrend}
+        onTicketCreated={onRefresh}
+      />
 
       {/* Locomotive Selector Cards with 5-Subsystem Health Strip */}
       <div className="diag-loco-strip">
