@@ -1,10 +1,19 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { api } from '../api';
 import {
+  findTicketForAlert,
   formatReading,
   selectPredictiveAlerts,
 } from '../lib/predictiveAlerts';
-import { AlertTriangle, BellRing, CheckCircle2, LineChart, Loader2, Wrench } from 'lucide-react';
+import {
+  AlertTriangle,
+  BellRing,
+  CheckCircle2,
+  ClipboardCheck,
+  LineChart,
+  Loader2,
+  Wrench,
+} from 'lucide-react';
 
 /** The cloud closes a window every 10s, so a slower refresh would miss one. */
 const REFRESH_MS = 10_000;
@@ -40,9 +49,21 @@ function ForecastRow({ label, value }) {
   );
 }
 
-function PredictiveAlertCard({ alert, locomotive, canCreateTicket, onCreateTicket, onViewTrend, busy, result }) {
+function PredictiveAlertCard({
+  alert,
+  locomotive,
+  ticket,
+  canCreateTicket,
+  onCreateTicket,
+  onViewTrend,
+  busy,
+  result,
+}) {
   const condition = currentCondition(locomotive, alert.subsystemKey);
   const conditionLabel = CONDITION_LABELS[condition] || CONDITION_LABELS.UNKNOWN;
+  // Once the request exists there is nothing left to raise: the card shows the
+  // work order instead of an invitation to open a second one.
+  const showCreate = canCreateTicket && !ticket;
 
   return (
     <article className="pa-card">
@@ -90,6 +111,25 @@ function PredictiveAlertCard({ alert, locomotive, canCreateTicket, onCreateTicke
         </div>
       )}
 
+      {ticket && (
+        <div className="pa-ticket">
+          <ClipboardCheck size={14} />
+          <div>
+            <span className="pa-ticket-code">{ticket.ticketCode}</span>{' '}
+            <span className="pa-ticket-state">
+              {String(ticket.status || '').replace(/_/g, ' ').toLowerCase()}
+            </span>
+            <div className="pa-ticket-note">
+              {ticket.autoFiled === false
+                ? 'Raised by hand from this alert.'
+                : 'Raised automatically — the forecast held for 60 seconds.'}
+              {ticket.alertLifecycleStatus === 'RECOVERED' &&
+                ' Readings have since recovered; the request stays open for inspection.'}
+            </div>
+          </div>
+        </div>
+      )}
+
       {result && (
         <div className={`pa-result ${result.error ? 'pa-result-error' : ''}`}>{result.text}</div>
       )}
@@ -104,7 +144,7 @@ function PredictiveAlertCard({ alert, locomotive, canCreateTicket, onCreateTicke
             <LineChart size={14} /> View Trend
           </button>
         )}
-        {canCreateTicket && (
+        {showCreate && (
           <button
             type="button"
             className="btn btn-primary btn-sm"
@@ -125,9 +165,13 @@ function PredictiveAlertCard({ alert, locomotive, canCreateTicket, onCreateTicke
  *
  * The cloud publishes predictive, warning and critical alerts through one feed;
  * this panel renders the predictive ones on their own, because they are the
- * category that files no ticket automatically and so would otherwise never be
- * seen. One card per incident id: a refresh updates the card in place, and an
- * alert the cloud has resolved, expired or superseded drops out of the list.
+ * category that is still only a forecast — nothing has broken a limit yet. One
+ * card per incident id: a refresh updates the card in place, and an alert the
+ * cloud has resolved, expired or superseded drops out of the list.
+ *
+ * A forecast the cloud holds for a minute raises a maintenance request by
+ * itself. `requests` is the ticket list this console already has, and a card
+ * whose request has been raised shows its number instead of the button.
  *
  * `nodeIds` scopes the list to the locomotives this user is responsible for.
  * Nothing is filtered on health — a healthy locomotive with a prediction
@@ -136,6 +180,7 @@ function PredictiveAlertCard({ alert, locomotive, canCreateTicket, onCreateTicke
 export default function PredictiveAlertPanel({
   config,
   locomotives = [],
+  requests = [],
   nodeIds = null,
   canCreateTicket = false,
   onViewTrend = null,
@@ -243,8 +288,9 @@ export default function PredictiveAlertPanel({
             {alerts.length > 0 && <span className="badge-count">{alerts.length}</span>}
           </h3>
           <div className="pa-panel-sub">
-            Faults the cloud expects before any threshold is crossed. These raise no
-            maintenance request on their own.
+            Faults the cloud expects before any threshold is crossed. A forecast that
+            holds for 60 seconds raises a maintenance request on its own — raise one
+            sooner if the train cannot wait.
           </div>
         </div>
         <div className="pa-legend">
@@ -266,6 +312,7 @@ export default function PredictiveAlertPanel({
             key={alert.incidentId}
             alert={alert}
             locomotive={locoByNode.get(alert.nodeId)}
+            ticket={findTicketForAlert(alert, requests)}
             canCreateTicket={canCreateTicket}
             onCreateTicket={handleCreateTicket}
             onViewTrend={onViewTrend}

@@ -120,6 +120,9 @@ function ParamGaugeBar({ param, value, status, equipmentProfile, isAwsMode }) {
 export default function TelemetryPanel({
   user,
   locomotives,
+  // The open maintenance requests this console can see, so a predictive alert
+  // card can name the ticket the rule engine already raised for it.
+  requests = [],
   config,
   simulatorStatus,
   mqttStatus,
@@ -515,6 +518,7 @@ MQTT Topic: locopulse/LOCO-01/traction_motor`}</pre>
       <PredictiveAlertPanel
         config={config}
         locomotives={locomotives}
+        requests={requests}
         nodeIds={visibleNodeIds}
         canCreateTicket={user?.role === 'RAILWAY_BOARD'}
         onViewTrend={handleViewTrend}

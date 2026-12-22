@@ -396,6 +396,25 @@ input, select, textarea {
   border: 1px solid #fde047;
 }
 
+/* The readings settled after the alarm. The job is still open. */
+.status-RECOVERED {
+  background: #ecfeff;
+  color: #0e7490;
+  border: 1px solid #a5f3fc;
+}
+
+/* Filed by the rule engine rather than by a person. */
+.sup-auto-tag {
+  font-size: 0.63rem;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--muted);
+  border: 1px dashed var(--border);
+  border-radius: 999px;
+  padding: 2px 8px;
+}
+
 .status-INFO, .status-ASSIGNED_TO_AMS, .status-ASSIGNED_TO_ENGINEER, .status-REPAIR_COMPLETED, .status-AMS_APPROVED, .status-IN_WORKSHOP, .status-READY_FOR_SCHEDULING {
   background: var(--blue-soft);
   color: var(--blue);
@@ -2044,6 +2063,12 @@ input, select, textarea {
 .depot-job-card.sev-WARNING {
   border-left-color: var(--amber);
   background: #fffdf7;
+}
+
+/* A forecast that earned a work order before anything broke a limit. */
+.depot-job-card.sev-PREDICTIVE {
+  border-left-color: #eab308;
+  background: #fffef5;
 }
 
 .depot-job-head {
@@ -4228,6 +4253,7 @@ input, select, textarea {
 .axp-head.crit { border-top-color: var(--red); background: #fef7f7; }
 .axp-head.warn { border-top-color: var(--amber); background: #fffcf3; }
 .axp-head.ok { border-top-color: var(--green); background: #f6fdf8; }
+.axp-head.pred { border-top-color: #eab308; background: #fffef5; }
 
 .axp-head-meta {
   display: flex;
@@ -4274,6 +4300,7 @@ input, select, textarea {
 .axp-chip.crit { background: #fee2e2; color: var(--red); }
 .axp-chip.warn { background: #fef3c7; color: #b45309; }
 .axp-chip.ok { background: #dcfce7; color: #15803d; }
+.axp-chip.pred { background: var(--yellow-soft); color: #a16207; }
 
 .axp-body {
   padding: 16px 18px;
@@ -4312,6 +4339,7 @@ input, select, textarea {
 .axp-hero.crit { color: var(--red); }
 .axp-hero.warn { color: #b45309; }
 .axp-hero.info { color: var(--blue); }
+.axp-hero.pred { color: #a16207; }
 .axp-hero-sub { font-size: 0.82rem; color: var(--muted); margin-top: -6px; }
 
 .axp-para { margin: 0; font-size: 0.85rem; color: var(--text); line-height: 1.5; }
@@ -4376,11 +4404,13 @@ input, select, textarea {
 
 .axp-param.crit { border-color: #fecaca; background: #fff8f8; }
 .axp-param.warn { border-color: #fde68a; background: #fffdf5; }
+.axp-param.pred { border-color: #fde047; background: #fffef5; }
 
 .axp-param-label { font-size: 0.74rem; color: var(--muted); }
 .axp-param-value { font-size: 1.22rem; font-weight: 800; color: var(--text); }
 .axp-param-value.crit { color: var(--red); }
 .axp-param-value.warn { color: #b45309; }
+.axp-param-value.pred { color: #a16207; }
 
 .axp-param-track { height: 7px; border-radius: 999px; background: #e9eef5; overflow: hidden; }
 .axp-param-fill { height: 100%; border-radius: 999px; background: #94a3b8; }
@@ -4433,6 +4463,7 @@ input, select, textarea {
 .axp-action.crit { background: #fef2f2; border-left-color: var(--red); }
 .axp-action.warn { background: #fffbeb; border-left-color: var(--amber); }
 .axp-action.ok { background: #f0fdf4; border-left-color: var(--green); }
+.axp-action.pred { background: #fffef5; border-left-color: #eab308; }
 .axp-action svg { flex-shrink: 0; margin-top: 2px; color: var(--navy); }
 
 .axp-action-label {
@@ -4703,6 +4734,41 @@ input, select, textarea {
   color: var(--red);
   background: var(--red-soft);
   border-color: #fecaca;
+}
+
+/* The maintenance request already covering this forecast. */
+.pa-ticket {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  font-size: 0.78rem;
+  color: #166534;
+  background: var(--green-soft);
+  border: 1px solid #bbf7d0;
+  border-radius: 7px;
+  padding: 8px 10px;
+}
+
+.pa-ticket svg { flex-shrink: 0; margin-top: 1px; }
+
+.pa-ticket-code {
+  font-family: 'JetBrains Mono', monospace;
+  font-weight: 700;
+  color: var(--navy);
+}
+
+.pa-ticket-state {
+  text-transform: uppercase;
+  font-size: 0.66rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  opacity: 0.85;
+}
+
+.pa-ticket-note {
+  margin-top: 2px;
+  color: #15803d;
+  line-height: 1.45;
 }
 
 .pa-actions {

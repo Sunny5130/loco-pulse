@@ -6,6 +6,7 @@ import {
   BrainCircuit,
   Clock,
   Gauge,
+  History,
   Loader2,
   ShieldAlert,
   Wrench,
@@ -26,6 +27,12 @@ import {
  * reopening a three-day-old alert explains that alert rather than the
  * locomotive's mood today. Tickets filed before snapshots existed fall back to
  * the live assessment, which is labelled as such.
+ *
+ * The two are deliberately kept apart. The readings and limits that tripped
+ * the alarm are history and are shown as such; the locomotive's current
+ * condition belongs to the health card and the live telemetry. A machine that
+ * has recovered since the alert fired still has an open work order, and this
+ * panel says so rather than quietly showing a healthy locomotive.
  */
 
 const UNIT_TEXT = { C: '°C', degC: '°C' };
@@ -74,9 +81,21 @@ const sev = (status) => {
   const s = String(status || '').toUpperCase();
   if (s === 'CRITICAL') return 'crit';
   if (s === 'WARNING') return 'warn';
+  if (s === 'PREDICTIVE') return 'pred';
   if (s === 'HEALTHY' || s === 'NORMAL') return 'ok';
   return 'unknown';
 };
+
+/** "18 seconds", "4 min 20 sec". */
+function etaText(seconds) {
+  const secs = Number(seconds);
+  if (!Number.isFinite(secs) || secs <= 0) return null;
+  const whole = Math.round(secs);
+  if (whole < 90) return `${whole} ${whole === 1 ? 'second' : 'seconds'}`;
+  const mins = Math.floor(whole / 60);
+  const rest = whole % 60;
+  return rest ? `${mins} min ${rest} sec` : `${mins} min`;
+}
 
 /** How far past its limit a reading sits, as a percentage of that limit. */
 function overshootPercent(observed, threshold) {
@@ -319,6 +338,38 @@ export default function AlertExplanationPanel({ ticket, config, onClose }) {
 
   const { subsystem, assessment, breached, insight, guidance, findings, predictive, causes, actions } = model;
 
+  /**
+   * The figures the alert itself carried, frozen onto the ticket the moment it
+   * was raised. This is the incident's own evidence and is never refreshed:
+   * by the time anybody opens the ticket the locomotive may well be reading
+   * perfectly normally, and that — the current condition — is shown on the
+   * health card outside this panel, not mixed in here.
+   */
+  const evidence = useMemo(() => {
+    const rows = Array.isArray(ticket?.triggerEvidence) ? ticket.triggerEvidence : [];
+    if (rows.length > 0) return rows;
+
+    // Tickets filed before the evidence was stored kept only the raw readings.
+    const specs = register[subKey]?.parameters || [];
+    return Object.entries(ticket?.triggerReadings || {}).map(([key, value]) => {
+      const spec = specs.find((p) => p.key === key);
+      return {
+        parameter: key,
+        label: spec?.label || titleCase(key),
+        unit: spec?.unit || '',
+        observedValue: Number(value),
+        threshold: null,
+        predictedValue: null,
+        etaSeconds: null,
+        direction: null,
+        status: '',
+      };
+    });
+  }, [ticket, register, subKey]);
+
+  const triggeredAt = ticket?.alertTriggeredAt || ticket?.createdAt;
+  const recovered = ticket?.alertLifecycleStatus === 'RECOVERED';
+
   const severity = String(ticket?.severity || subsystem?.current_status || '').toUpperCase();
   const tone = sev(severity);
   const hasBreach = breached.length > 0;
@@ -366,6 +417,86 @@ export default function AlertExplanationPanel({ ticket, config, onClose }) {
                 ? `Cloud assessment unavailable: ${error}`
                 : 'No cloud assessment is stored for this alert. The readings recorded when the fault was raised are shown below.'}
             </div>
+          )}
+
+          {/* ---- 0. The incident's own figures, as reported when it fired ---- */}
+          {evidence.length > 0 && (
+            <section className="axp-section">
+              <div className="axp-section-head">
+                <History size={16} /> Readings that triggered this alert
+              </div>
+              <p className="axp-para">
+                Recorded by the cloud at <strong>{formatIst(triggeredAt)}</strong>, when the alert
+                fired. These are the incident's own figures and do not change. How the locomotive is
+                reading <em>now</em> is a separate question, answered by its health card and the live
+                telemetry — not by this panel.
+              </p>
+
+              <div className="axp-param-grid">
+                {evidence.map((row, i) => {
+                  const tone = sev(row.status);
+                  const predicted =
+                    row.predictedValue !== null && row.predictedValue !== undefined;
+                  const pct = predicted
+                    ? null
+                    : overshootPercent(row.observedValue, row.threshold);
+                  const limitWord =
+                    String(row.status).toUpperCase() === 'CRITICAL'
+                      ? 'Critical limit'
+                      : String(row.status).toUpperCase() === 'WARNING'
+                      ? 'Warning limit'
+                      : 'Threshold';
+                  const eta = etaText(row.etaSeconds);
+
+                  return (
+                    <div key={`${row.parameter}-${i}`} className={`axp-param ${tone}`}>
+                      <div className="axp-param-label">
+                        {row.label || titleCase(row.parameter)}
+                        {row.status ? (
+                          <span className={`axp-chip sm ${tone}`} style={{ marginLeft: 6 }}>
+                            {String(row.status).toUpperCase()}
+                          </span>
+                        ) : null}
+                      </div>
+                      <div className={`axp-param-value ${tone}`}>
+                        {fmt(row.observedValue, row.unit)}
+                      </div>
+                      <div className="axp-param-foot">
+                        {row.threshold !== null && row.threshold !== undefined && (
+                          <span>
+                            {limitWord}: {fmt(row.threshold, row.unit)}
+                          </span>
+                        )}
+                        {predicted && (
+                          <span className="axp-param-delta pred">
+                            → {fmt(row.predictedValue, row.unit)}
+                            {eta ? ` in ~${eta}` : ''}
+                          </span>
+                        )}
+                        {pct !== null && (
+                          <span className={`axp-param-delta ${tone}`}>
+                            {row.direction === 'low' ? '↓' : '↑'} {pct.toFixed(2)}%{' '}
+                            {row.direction === 'low' ? 'below' : 'above'} limit
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+
+              {recovered && (
+                <div className="axp-note">
+                  <Activity size={15} />
+                  <span>
+                    The readings have since returned inside their limits. The request stays open:
+                    equipment that misbehaved and then settled is still due an inspection, and
+                    nothing here closes a work order — only the engineer's repair and the approval
+                    chain do.
+                  </span>
+                </div>
+              )}
+            </section>
           )}
 
           {/* ---- 1. Predictive warning: a limit that has not been crossed yet ---- */}
@@ -616,8 +747,13 @@ export default function AlertExplanationPanel({ ticket, config, onClose }) {
 
         <div className="axp-foot">
           <span className="axp-foot-item">
-            <Clock size={13} /> Fault detected: <strong>{formatIst(ticket?.createdAt)}</strong>
+            <Clock size={13} /> Fault detected: <strong>{formatIst(triggeredAt)}</strong>
           </span>
+          {recovered && (
+            <span className="axp-foot-item">
+              Alert state: <strong>Recovered — inspection pending</strong>
+            </span>
+          )}
           <span className="axp-foot-item">
             Source: <strong>{ticket?.source === 'AWS_CLOUD' ? 'AWS Cloud rule engine' : titleCase(ticket?.source)}</strong>
           </span>

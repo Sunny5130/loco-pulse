@@ -408,6 +408,56 @@ function triggerReadingsFrom(alerts, subsystem) {
   return readings;
 }
 
+const numberOrNull = (raw) => {
+  if (raw === null || raw === undefined || raw === '') return null;
+  const n = Number(raw);
+  return Number.isFinite(n) ? n : null;
+};
+
+/**
+ * The alert's own evidence, frozen onto the ticket: each reading beside the
+ * limit it broke, or — for a forecast — the value predicted and the time that
+ * left before the crossing.
+ *
+ * This is the record of what the cloud said when it raised the alarm. It is
+ * written once and never refreshed, because by the time somebody opens the
+ * ticket the locomotive may well be reading perfectly normally; that is the
+ * machine's current health, which the dashboards show on its own.
+ */
+function buildTriggerEvidence(alerts, subsystem) {
+  const rows = [];
+  const seen = new Set();
+
+  for (const alert of alerts) {
+    const predicted = isPredictiveAlert(alert);
+
+    for (const row of alertReadings(alert, subsystem)) {
+      const key = `${alert?.incident_id || ''}::${row.parameter}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+
+      const spec = registerParameter(row.subsystem || subsystem, row.parameter);
+      rows.push({
+        parameter: row.parameter,
+        label: spec?.label || humanize(row.parameter) || 'Reading',
+        unit: displayUnit(row.unit || spec?.unit || ''),
+        observedValue: numberOrNull(row.observed_value ?? alert?.current_value),
+        threshold: numberOrNull(row.threshold ?? alert?.threshold),
+        direction: String(row.direction || alert?.direction || '').toLowerCase() || null,
+        status: predicted ? 'PREDICTIVE' : mapAwsSeverity(row.status ?? alert?.current_status),
+        predictedValue: predicted ? numberOrNull(alert?.predicted_value) : null,
+        etaSeconds: predicted ? numberOrNull(alert?.estimated_remaining_seconds) : null,
+        predictionSource: predicted ? alert?.prediction_source || '' : '',
+        incidentId: alert?.incident_id || '',
+        faultCode: alert?.fault_code || '',
+        detectedAt: alert?.first_detected_at || alert?.detected_at || null,
+      });
+    }
+  }
+
+  return rows;
+}
+
 /* ------------------------------------------------------------------------ *
  * Per-second replay
  *
@@ -548,34 +598,257 @@ const RULE_ENGINE_ACTOR = {
   actorRole: 'SYSTEM',
 };
 
+/** A ticket only ever moves up this scale, never down. */
+const SEVERITY_RANK = { PREDICTIVE: 1, WARNING: 2, CRITICAL: 3 };
+
+/**
+ * How long a forecast has to stand before it becomes a work order.
+ *
+ * A prediction that flickers for one window is noise; one the cloud is still
+ * reporting a minute later is a fault on its way, and the whole point of
+ * predicting it is to have somebody looking at the machine before it breaks.
+ */
+const PREDICTIVE_SUSTAIN_MS = 60_000;
+
+/** A resolved incident is still worth a ticket if it was reported this recently. */
+const RECOVERED_ALERT_GRACE_MS = 10 * 60_000;
+
+/** Forgets a forecast nobody has republished for this long. */
+const PREDICTIVE_TRACKER_TTL_MS = 15 * 60_000;
+
+// How long each open forecast has been standing: incident key -> first seen.
+const predictiveFirstSeen = new Map();
+
+/** The cloud run an alert belongs to, under whichever name it was published. */
+export function alertRunId(alert, fallback = '') {
+  return String(
+    alert?.run_id ||
+      alert?.simulation_run_id ||
+      alert?.processing_run_id ||
+      alert?.ml_run_id ||
+      alert?.session_id ||
+      fallback ||
+      ''
+  );
+}
+
+/** When the cloud first detected the condition, in epoch ms, or null. */
+function alertDetectedAt(alert) {
+  const ms = Date.parse(
+    alert?.first_detected_at || alert?.detected_at || alert?.created_at || ''
+  );
+  return Number.isNaN(ms) ? null : ms;
+}
+
+/** When the cloud last said anything about it, in epoch ms, or null. */
+function alertUpdatedAt(alert) {
+  const ms = Date.parse(
+    alert?.resolved_at ||
+      alert?.last_updated ||
+      alert?.updated_at ||
+      alert?.detected_at ||
+      alert?.first_detected_at ||
+      ''
+  );
+  return Number.isNaN(ms) ? null : ms;
+}
+
+function prunePredictiveTracker(now) {
+  for (const [key, entry] of predictiveFirstSeen.entries()) {
+    if (now - entry.lastSeenAt > PREDICTIVE_TRACKER_TTL_MS) predictiveFirstSeen.delete(key);
+  }
+}
+
+/**
+ * How long this forecast has stood, in ms.
+ *
+ * The cloud's own `first_detected_at` is preferred — it knows when the
+ * prediction opened, and that survives a restart of this server — with our own
+ * first sighting as the floor for a feed that sends no timestamp. A forecast
+ * the cloud has already resolved is measured to its resolution, so an old
+ * incident can never reach "sustained" just by sitting in the alert page.
+ */
+function predictiveSustainedMs(alert, trackKey, now, active) {
+  let entry = predictiveFirstSeen.get(trackKey);
+  if (!entry) {
+    entry = { firstSeenAt: now, lastSeenAt: now };
+    predictiveFirstSeen.set(trackKey, entry);
+  }
+  entry.lastSeenAt = now;
+
+  const detected = alertDetectedAt(alert);
+  if (detected !== null && detected < entry.firstSeenAt) entry.firstSeenAt = detected;
+
+  const endedAt = active ? now : alertUpdatedAt(alert) ?? now;
+  return Math.max(0, endedAt - entry.firstSeenAt);
+}
+
+/**
+ * The ticket an alert group belongs to, if one is already filed.
+ *
+ * Scoped to the cloud run when the feed names one: run + locomotive +
+ * subsystem is the identity of a job, so the same incident reported in twenty
+ * consecutive windows raises one ticket, while a fault raised by the *next*
+ * run is never swallowed by a work order left over from the last one.
+ *
+ * Incident ids are matched too, in both directions, so an escalation the cloud
+ * republishes under a new id lands on the ticket it escalated from.
+ */
+async function findTicketForAlertGroup({ nodeId, subsystem, runId, incidentIds = [] }) {
+  const or = [];
+
+  if (incidentIds.length > 0) {
+    or.push({ awsIncidentId: { $in: incidentIds } }, { awsIncidentIds: { $in: incidentIds } });
+  }
+
+  if (runId) {
+    or.push({ awsRunId: runId });
+  } else {
+    // No run id to scope by. An escalation is then matched to whatever work
+    // order is still open and still live on this subsystem; a recovered one,
+    // or one already scheduled out, never blocks a fresh ticket. Tickets filed
+    // before the lifecycle field existed carry no value at all, and those are
+    // live by definition — hence $ne rather than an equality test.
+    or.push({
+      source: 'AWS_CLOUD',
+      alertLifecycleStatus: { $ne: 'RECOVERED' },
+      status: { $ne: WORKFLOW_STATUS.SCHEDULED },
+    });
+  }
+
+  if (or.length === 0) return null;
+  return MaintenanceRequest.findOne({ nodeId, subsystem, $or: or }).sort({ createdAt: -1 });
+}
+
+/**
+ * Bring an existing ticket up to date with the latest state of its alert.
+ *
+ * Two things can happen to an open job: the condition gets worse, in which case
+ * the same ticket is upgraded rather than a second one opened; or the readings
+ * come back inside their limits, in which case the ticket is marked recovered
+ * and *stays open*. Equipment that misbehaved and then settled is exactly the
+ * equipment that needs looking at, so nothing here ever closes a work order —
+ * only an engineer's repair and the sign-off chain can do that.
+ */
+async function applyAlertUpdateToTicket(ticket, { alerts, severity, lifecycle, subsystem }) {
+  // A job that has been repaired and scheduled out is history. It is matched
+  // here only so the cloud cannot raise it a second time while it keeps
+  // reporting the incident; nothing about it is touched.
+  if (ticket.status === WORKFLOW_STATUS.SCHEDULED) return null;
+
+  const incidentIds = [...new Set(alerts.map((a) => a.incident_id).filter(Boolean))];
+  const known = new Set([...(ticket.awsIncidentIds || []), ticket.awsIncidentId].filter(Boolean));
+  const added = incidentIds.filter((id) => !known.has(id));
+  let changed = false;
+
+  if (added.length > 0) {
+    ticket.awsIncidentIds = [...known, ...added];
+    if (!ticket.awsIncidentId) ticket.awsIncidentId = added[0];
+    changed = true;
+  }
+
+  const current = SEVERITY_RANK[ticket.severity] || 0;
+  const next = SEVERITY_RANK[severity] || 0;
+
+  if (next > current) {
+    const faultSummary = alerts.map((a) => describeAlert(a, subsystem)).join('; ');
+    const recommendation = [
+      ...new Set(alerts.map((a) => a.maintenance_recommendation).filter(Boolean)),
+    ].join(' ');
+    const causes = [
+      ...new Set([
+        ...(ticket.possibleCauses || []),
+        ...alerts.flatMap((a) => (Array.isArray(a.possible_causes) ? a.possible_causes : [])),
+      ]),
+    ];
+
+    const from = ticket.severity;
+    ticket.severity = severity;
+    ticket.faultSummary = faultSummary;
+    ticket.possibleCauses = causes;
+    if (recommendation) ticket.maintenanceRecommendation = recommendation;
+    ticket.faultCode = alerts.find((a) => a.fault_code)?.fault_code || ticket.faultCode;
+    ticket.triggerReadings = {
+      ...(ticket.triggerReadings || {}),
+      ...triggerReadingsFrom(alerts, subsystem),
+    };
+    ticket.triggerEvidence = [
+      ...(ticket.triggerEvidence || []),
+      ...buildTriggerEvidence(alerts, subsystem),
+    ];
+    ticket.history.push({
+      ...RULE_ENGINE_ACTOR,
+      status: ticket.status,
+      note: `Severity raised ${from} → ${severity} by the cloud rule engine: ${faultSummary}`,
+      timestamp: new Date(),
+    });
+    changed = true;
+
+    // A forecast that has now actually broken a limit takes the locomotive out
+    // of normal service, which a forecast on its own never does.
+    if (severity === 'WARNING' || severity === 'CRITICAL') {
+      const loco = await Locomotive.findOne({ nodeId: ticket.nodeId });
+      if (loco && ['ACTIVE', 'SCHEDULED'].includes(loco.operationalStatus)) {
+        loco.operationalStatus = 'MAINTENANCE_REQUIRED';
+        await loco.save();
+      }
+    }
+  }
+
+  if (lifecycle && lifecycle !== ticket.alertLifecycleStatus) {
+    // A ticket filed before this field existed carries no previous value, so
+    // filling it in is bookkeeping, not an event worth a line in the log.
+    const wasKnown = Boolean(ticket.alertLifecycleStatus);
+    ticket.alertLifecycleStatus = lifecycle;
+    if (wasKnown || lifecycle === 'RECOVERED') {
+      ticket.history.push({
+        ...RULE_ENGINE_ACTOR,
+        status: ticket.status,
+        note:
+          lifecycle === 'RECOVERED'
+            ? 'Readings returned inside their limits. The request stays open — recovered equipment is still due an inspection.'
+            : 'The cloud is reporting this condition again.',
+        timestamp: new Date(),
+      });
+    }
+    changed = true;
+  }
+
+  if (!changed) return null;
+
+  await ticket.save();
+  wsHub.broadcast('MAINTENANCE_REQUEST_UPDATED', ticket);
+  return ticket;
+}
+
 /**
  * File one ticket for a group of AWS alerts raised on the same locomotive and
  * subsystem.
  *
  * Returns the created ticket, or null when the locomotive is unknown to us or
- * that subsystem already has a ticket open — one job is one work order,
- * however many windows the cloud keeps reporting it in.
+ * the job already has a work order — one job is one work order, however many
+ * windows the cloud keeps reporting it in.
  */
 async function fileTicketForAlertGroup({
   nodeId,
   subsystem,
   alerts,
   severity,
+  runId = '',
+  lifecycle = 'ACTIVE',
+  autoFiled = true,
   actor = RULE_ENGINE_ACTOR,
   noteLead = 'AWS active incident detected',
 }) {
-  const existingOpen = await MaintenanceRequest.findOne({
-    nodeId,
-    subsystem,
-    status: { $ne: WORKFLOW_STATUS.SCHEDULED },
-  });
-  if (existingOpen) return null;
+  const incidentIds = [...new Set(alerts.map((a) => a.incident_id).filter(Boolean))];
+  const existing = await findTicketForAlertGroup({ nodeId, subsystem, runId, incidentIds });
+  if (existing) return null;
 
   const loco = await Locomotive.findOne({ nodeId });
   if (!loco) return null;
 
   const faultSummary = alerts.map((a) => describeAlert(a, subsystem)).join('; ');
-  const incidentId = alerts.find((a) => a.incident_id)?.incident_id || '';
+  const incidentId = incidentIds[0] || '';
   const faultCode = alerts.find((a) => a.fault_code)?.fault_code || '';
   const possibleCauses = [
     ...new Set(alerts.flatMap((a) => (Array.isArray(a.possible_causes) ? a.possible_causes : []))),
@@ -583,6 +856,10 @@ async function fileTicketForAlertGroup({
   const recommendation = [
     ...new Set(alerts.map((a) => a.maintenance_recommendation).filter(Boolean)),
   ].join(' ');
+  const detectedAtMs = alerts
+    .map(alertDetectedAt)
+    .filter((ms) => ms !== null)
+    .sort((a, b) => a - b)[0];
 
   // Taken before the ticket is written, so the card on the ticket always
   // shows the assessment that went with this alert.
@@ -603,6 +880,11 @@ async function fileTicketForAlertGroup({
     source: 'AWS_CLOUD',
     faultSummary,
     awsIncidentId: incidentId,
+    awsIncidentIds: incidentIds,
+    awsRunId: runId,
+    alertLifecycleStatus: lifecycle,
+    alertTriggeredAt: detectedAtMs ? new Date(detectedAtMs) : new Date(),
+    autoFiled,
     faultCode,
     possibleCauses,
     maintenanceRecommendation: recommendation,
@@ -612,6 +894,7 @@ async function fileTicketForAlertGroup({
       ...(loco.subsystems?.[subsystem]?.latestValues || {}),
       ...triggerReadingsFrom(alerts, subsystem),
     },
+    triggerEvidence: buildTriggerEvidence(alerts, subsystem),
     status: WORKFLOW_STATUS.DETECTED,
     history: [
       {
@@ -620,13 +903,21 @@ async function fileTicketForAlertGroup({
         note:
           `${noteLead} (${severity}): ${faultSummary}` +
           (possibleCauses.length > 0 ? ` · Possible causes: ${possibleCauses.join(', ')}` : '') +
-          (recommendation ? ` · ${recommendation}` : ''),
+          (recommendation ? ` · ${recommendation}` : '') +
+          (lifecycle === 'RECOVERED'
+            ? ' · The readings had already recovered when this was filed; the request stays open for inspection.'
+            : ''),
         timestamp: new Date(),
       },
     ],
   });
 
-  if (loco.operationalStatus === 'ACTIVE' || loco.operationalStatus === 'SCHEDULED') {
+  // A forecast does not take a locomotive out of service: nothing has broken a
+  // limit yet, and the ticket exists so somebody looks before it does.
+  if (
+    (severity === 'WARNING' || severity === 'CRITICAL') &&
+    (loco.operationalStatus === 'ACTIVE' || loco.operationalStatus === 'SCHEDULED')
+  ) {
     loco.operationalStatus = 'MAINTENANCE_REQUIRED';
     await loco.save();
   }
@@ -639,13 +930,13 @@ async function fileTicketForAlertGroup({
  * Raise a ticket by hand for one AWS incident, by incident id.
  *
  * This is the path behind the dashboard's "Create Maintenance Ticket" button on
- * a predictive alert: automatic ticketing deliberately stays restricted to
- * WARNING and CRITICAL, so a forecast only becomes a work order when somebody
- * decides it should. The incident is read back from AWS here rather than taken
- * from the browser, so the ticket always carries the cloud's own evidence.
- *
- * A forecast is filed as WARNING — the ticket severity field only carries
- * WARNING or CRITICAL, and a prediction is the milder of the two.
+ * a predictive alert. The rule engine now files its own ticket for a forecast
+ * once that forecast has stood for a minute, so this is the early-intervention
+ * route: a supervisor who does not want to wait out the minute can open the
+ * work order on the spot. The incident is read back from AWS here rather than
+ * taken from the browser, so the ticket always carries the cloud's own
+ * evidence, and an incident already ticketed comes back as that ticket instead
+ * of raising a second one.
  */
 export async function resolveAwsIncident(incidentId) {
   const id = String(incidentId || '').trim();
@@ -655,7 +946,9 @@ export async function resolveAwsIncident(incidentId) {
     throw err;
   }
 
-  const existing = await MaintenanceRequest.findOne({ awsIncidentId: id });
+  const existing = await MaintenanceRequest.findOne({
+    $or: [{ awsIncidentId: id }, { awsIncidentIds: id }],
+  });
   if (existing) return { incidentId: id, existingTicket: existing };
 
   const data = await fetchAwsAlerts({ limit: 60 });
@@ -686,6 +979,13 @@ export async function resolveAwsIncident(incidentId) {
     throw err;
   }
 
+  // The worst tier any copy of the incident reached. A forecast is filed as
+  // PREDICTIVE in its own right now, rather than being rounded up to WARNING.
+  const severity = alerts
+    .map(alertSeverity)
+    .filter((s) => SEVERITY_RANK[s])
+    .sort((a, b) => SEVERITY_RANK[b] - SEVERITY_RANK[a])[0] || 'WARNING';
+
   return {
     incidentId: id,
     existingTicket: null,
@@ -693,76 +993,165 @@ export async function resolveAwsIncident(incidentId) {
     nodeId,
     subsystem,
     locomotive,
-    severity: alerts.some((a) => alertSeverity(a) === 'CRITICAL') ? 'CRITICAL' : 'WARNING',
+    runId: alertRunId(alerts[0], ''),
+    severity,
     predicted: alerts.every(isPredictiveAlert),
   };
 }
 
 /** File the ticket for an incident already resolved by resolveAwsIncident. */
 export async function createTicketForIncident(incident, actor = RULE_ENGINE_ACTOR) {
-  const { alerts, nodeId, subsystem, severity, predicted } = incident;
+  const { alerts, nodeId, subsystem, severity, predicted, runId = '' } = incident;
 
   const ticket = await fileTicketForAlertGroup({
     nodeId,
     subsystem,
+    runId,
     alerts,
     severity,
+    autoFiled: false,
     actor,
     noteLead: predicted
-      ? 'Raised from an AWS predictive alert before any threshold was crossed'
+      ? 'Raised by hand from an AWS predictive alert, before the automatic 60-second hold elapsed'
       : 'Raised by hand from an AWS incident',
   });
 
-  if (!ticket) {
-    const err = new Error(
-      `A maintenance request for the ${subsystem.replace(/_/g, ' ')} on ${nodeId} is already open.`
-    );
-    err.status = 409;
-    throw err;
-  }
+  if (ticket) return ticket;
 
-  return ticket;
+  // Something else already covers this job. Name it, so the dashboard can send
+  // the supervisor to the open work order instead of showing a bare refusal.
+  const blocking = await findTicketForAlertGroup({
+    nodeId,
+    subsystem,
+    runId,
+    incidentIds: [...new Set(alerts.map((a) => a.incident_id).filter(Boolean))],
+  });
+  const err = new Error(
+    `A maintenance request for the ${subsystem.replace(/_/g, ' ')} on ${nodeId} is already open` +
+      (blocking?.ticketCode ? ` as ${blocking.ticketCode}.` : '.')
+  );
+  err.status = 409;
+  err.ticket = blocking || null;
+  throw err;
 }
 
-async function createMaintenanceTicketsFromAlerts(alerts = []) {
-  // Automatic ticketing stays restricted to confirmed abnormal conditions.
-  // PREDICTIVE alerts are shown on the dashboard and ticketed only on request.
-  const activeAlerts = alerts.filter(
-    (a) => isActiveAlert(a) && ['WARNING', 'CRITICAL'].includes(alertSeverity(a))
-  );
-  if (activeAlerts.length === 0) return;
+/** The run the newest alert in the feed belongs to. */
+function latestRunIdIn(alerts, fallback) {
+  let bestAt = -Infinity;
+  let bestRun = String(fallback || '');
+  for (const alert of alerts) {
+    const runId = alertRunId(alert, fallback);
+    if (!runId) continue;
+    const at = alertUpdatedAt(alert) ?? alertDetectedAt(alert) ?? 0;
+    if (at > bestAt) {
+      bestAt = at;
+      bestRun = runId;
+    }
+  }
+  return bestRun;
+}
 
-  // One ticket per AWS incident. The incident id is stable for as long as the
-  // incident is open, so a job that has already been repaired and scheduled
-  // out never comes back as a second ticket while AWS still reports it.
-  const incidentIds = [...new Set(activeAlerts.map((a) => a.incident_id).filter(Boolean))];
-  const filed = await MaintenanceRequest.find({ awsIncidentId: { $in: incidentIds } })
-    .select('awsIncidentId')
-    .lean();
-  const alreadyFiled = new Set(filed.map((t) => t.awsIncidentId));
+/**
+ * Turn the cloud's alert page into work orders.
+ *
+ * Everything the cloud raises an alarm about ends up as a ticket:
+ *
+ *   WARNING / CRITICAL — immediately, as before. A limit has been broken.
+ *   PREDICTIVE         — once the forecast has stood for a minute. A forecast
+ *                        that flickers for one window is noise; one the cloud
+ *                        is still reporting sixty seconds later is a fault on
+ *                        its way, and the point of predicting it is to have
+ *                        somebody at the machine before it breaks.
+ *
+ * A resolved incident from the newest run counts too: the feed is polled every
+ * few seconds and an incident can open and recover between two reads, so the
+ * one case where nobody would ever see the fault is the one most worth filing.
+ * Such a ticket is filed as RECOVERED and, like every other, stays open.
+ *
+ * Nothing here ever closes a ticket.
+ */
+async function createMaintenanceTicketsFromAlerts(alerts = [], payloadRunId = '') {
+  if (!Array.isArray(alerts) || alerts.length === 0) return;
 
-  // Group the remaining alerts by nodeId + subsystem
+  const now = Date.now();
+  prunePredictiveTracker(now);
+  const latestRunId = latestRunIdIn(alerts, payloadRunId);
+
+  // run + locomotive + subsystem — the identity of one job.
   const grouped = new Map();
-  for (const alert of activeAlerts) {
-    if (alert.incident_id && alreadyFiled.has(alert.incident_id)) continue;
-    // A correlated fault names its subsystem in `primary_subsystem`
+
+  for (const alert of alerts) {
+    const severity = alertSeverity(alert);
+    if (!SEVERITY_RANK[severity]) continue; // NORMAL / UNKNOWN raise nothing
+
+    // A correlated fault names its subsystem in `primary_subsystem`.
     const subsystem = alertSubsystem(alert);
     if (!subsystem) continue;
+
     const nodeId = toLocalNodeId(alert.locomotive_id);
-    const key = `${nodeId}::${subsystem}`;
-    if (!grouped.has(key)) grouped.set(key, []);
-    grouped.get(key).push(alert);
+    const runId = alertRunId(alert, payloadRunId);
+    const active = isActiveAlert(alert);
+
+    if (!active) {
+      // Only the newest run's recent recoveries are back-filled. An older one
+      // has either been ticketed already or belongs to a simulation nobody is
+      // watching, and the whole page of resolved history the cloud keeps must
+      // never turn into work orders the first time this server starts up.
+      const sameRun = !latestRunId || runId === latestRunId;
+      const recent = (alertUpdatedAt(alert) ?? 0) >= now - RECOVERED_ALERT_GRACE_MS;
+      if (!sameRun || !recent) continue;
+    }
+
+    if (severity === 'PREDICTIVE') {
+      const trackKey = `${runId}::${nodeId}::${subsystem}::${alert.incident_id || 'na'}`;
+      if (predictiveSustainedMs(alert, trackKey, now, active) < PREDICTIVE_SUSTAIN_MS) continue;
+    }
+
+    const key = `${runId}::${nodeId}::${subsystem}`;
+    if (!grouped.has(key)) {
+      grouped.set(key, { nodeId, subsystem, runId, alerts: [], severity, active: false });
+    }
+    const group = grouped.get(key);
+    group.alerts.push(alert);
+    group.active = group.active || active;
+    if ((SEVERITY_RANK[severity] || 0) > (SEVERITY_RANK[group.severity] || 0)) {
+      group.severity = severity;
+    }
   }
 
-  for (const [key, groupAlerts] of grouped.entries()) {
-    const [nodeId, subsystem] = key.split('::');
-    const hasCritical = groupAlerts.some((a) => alertSeverity(a) === 'CRITICAL');
-    await fileTicketForAlertGroup({
-      nodeId,
-      subsystem,
-      alerts: groupAlerts,
-      severity: hasCritical ? 'CRITICAL' : 'WARNING',
-    });
+  for (const group of grouped.values()) {
+    const { nodeId, subsystem, runId, alerts: groupAlerts, severity } = group;
+    const lifecycle = group.active ? 'ACTIVE' : 'RECOVERED';
+    const incidentIds = [...new Set(groupAlerts.map((a) => a.incident_id).filter(Boolean))];
+
+    try {
+      const existing = await findTicketForAlertGroup({ nodeId, subsystem, runId, incidentIds });
+      if (existing) {
+        await applyAlertUpdateToTicket(existing, {
+          alerts: groupAlerts,
+          severity,
+          lifecycle,
+          subsystem,
+        });
+        continue;
+      }
+
+      await fileTicketForAlertGroup({
+        nodeId,
+        subsystem,
+        runId,
+        alerts: groupAlerts,
+        severity,
+        lifecycle,
+        noteLead:
+          severity === 'PREDICTIVE'
+            ? `AWS predictive alert sustained for ${PREDICTIVE_SUSTAIN_MS / 1000}s before any threshold was crossed`
+            : 'AWS active incident detected',
+      });
+    } catch (err) {
+      // One bad group must not stop the rest of the fleet being ticketed.
+      console.warn(`[AWS Ticketing ${nodeId}/${subsystem}]`, err.message);
+    }
   }
 }
 
@@ -805,7 +1194,13 @@ export async function syncFromAwsCloud(force = false) {
       };
 
       const alertList = alertsData.alerts || [];
+      // The run the whole page belongs to, when the feed states one at the top
+      // level. It is the fallback for alerts that carry no run id of their own.
+      const payloadRunId = String(
+        alertsData.run_id || alertsData.simulation_run_id || fleetData.run_id || ''
+      );
       lastAlertsSummary = {
+        runId: payloadRunId,
         totalAlerts: alertsData.total_alerts ?? alertList.length,
         // Counts come from AWS itself: the response is a page of `limit`
         // alerts, so counting the page would under-report the fleet.
@@ -917,7 +1312,7 @@ export async function syncFromAwsCloud(force = false) {
         await archiveReadings(archiveBatch);
       }
 
-      await createMaintenanceTicketsFromAlerts(alertsData.alerts || []);
+      await createMaintenanceTicketsFromAlerts(alertList, payloadRunId);
 
       lastSyncedAt = Date.now();
       lastError = null;
@@ -1058,6 +1453,7 @@ export function stopAwsSyncLoop() {
     backgroundTimer = null;
   }
   stopSampleReplayLoop();
+  predictiveFirstSeen.clear();
 }
 
 export function getAwsCloudStatus() {

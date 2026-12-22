@@ -219,11 +219,12 @@ router.get('/analytics', requireAuth, async (req, res) => {
  * Raise a maintenance request by hand from an AWS incident — the path behind
  * "Create Maintenance Ticket" on a predictive alert card.
  *
- * The cloud files tickets for WARNING and CRITICAL on its own. A PREDICTIVE
- * alert is a forecast and deliberately files none, so this is how a supervisor
- * acts on one early. Only the incident id crosses the wire: the incident, its
- * locomotive, its subsystem and its severity are all read back from AWS, so the
- * browser cannot invent a work order.
+ * The cloud files tickets on its own: WARNING and CRITICAL immediately, and a
+ * PREDICTIVE forecast once it has stood for a minute. This route is the
+ * early-intervention path — a supervisor who does not want to wait out that
+ * minute opens the work order here. Only the incident id crosses the wire: the
+ * incident, its locomotive, its subsystem and its severity are all read back
+ * from AWS, so the browser cannot invent a work order.
  */
 router.post(
   '/from-aws-alert',
@@ -260,6 +261,12 @@ router.post(
 
       return res.status(201).json({ request: ticket, alreadyFiled: false });
     } catch (err) {
+      // The rule engine files its own ticket for a sustained forecast, so a
+      // supervisor clicking the button a moment too late is a normal race, not
+      // a failure: hand back the ticket that already covers the job.
+      if (err.status === 409 && err.ticket) {
+        return res.json({ request: err.ticket, alreadyFiled: true });
+      }
       return res.status(err.status || 500).json({ error: err.message });
     }
   }

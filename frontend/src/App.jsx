@@ -695,6 +695,7 @@ export default function App() {
           <TelemetryPanel
             user={user}
             locomotives={roleScopedLocomotives}
+            requests={requests}
             config={config}
             simulatorStatus={simulatorStatus}
             mqttStatus={mqttStatus}

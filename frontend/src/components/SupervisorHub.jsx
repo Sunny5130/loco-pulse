@@ -118,6 +118,26 @@ export default function SupervisorHub({
     [zoneTickets]
   );
 
+  // What the desk is actually holding, by how bad it is. A predictive request
+  // is a real work order — the fault has not happened yet, which is the whole
+  // reason it is worth acting on — so it is counted alongside the rest.
+  const actionableSeverityCounts = useMemo(() => {
+    const counts = { PREDICTIVE: 0, WARNING: 0, CRITICAL: 0, RECOVERED: 0 };
+    for (const t of actionableTickets) {
+      if (counts[t.severity] !== undefined) counts[t.severity] += 1;
+      if (t.alertLifecycleStatus === 'RECOVERED') counts.RECOVERED += 1;
+    }
+    const text = [
+      counts.CRITICAL ? `${counts.CRITICAL} critical` : '',
+      counts.WARNING ? `${counts.WARNING} warning` : '',
+      counts.PREDICTIVE ? `${counts.PREDICTIVE} predictive` : '',
+      counts.RECOVERED ? `${counts.RECOVERED} awaiting inspection after recovery` : '',
+    ]
+      .filter(Boolean)
+      .join(', ');
+    return { ...counts, text };
+  }, [actionableTickets]);
+
   const inWorkshopCount = useMemo(
     () =>
       zoneLocos.filter((l) => ['MAINTENANCE_REQUIRED', 'IN_WORKSHOP'].includes(l.operationalStatus))
@@ -463,12 +483,13 @@ export default function SupervisorHub({
       </div>
 
       {/* Faults the cloud expects on this zone's locomotives but which have not
-          happened yet. They file no ticket automatically, so the Supervisor
-          decides whether one is worth raising early — and they are shown
-          whatever the locomotive's current health reads. */}
+          happened yet. A forecast the cloud holds for a minute raises its own
+          request, and the card then names it; the Supervisor can still raise
+          one sooner. Shown whatever the locomotive's current health reads. */}
       <PredictiveAlertPanel
         config={config}
         locomotives={zoneLocos}
+        requests={zoneTickets}
         nodeIds={zoneNodeIds}
         canCreateTicket
         onTicketCreated={onRefresh}
@@ -482,7 +503,9 @@ export default function SupervisorHub({
               <ClipboardCheck size={19} /> Supervisor Decision Desk ({actionableTickets.length} Actionable)
             </h3>
             <div style={{ fontSize: '0.8rem', color: 'var(--muted)' }}>
-              Reserve faults, dispatch to a depot, or sign off repairs.
+              Reserve faults, dispatch to a depot, or sign off repairs. Predictive,
+              warning and critical requests all land here
+              {actionableSeverityCounts.text ? ` — ${actionableSeverityCounts.text}.` : '.'}
             </div>
           </div>
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
@@ -537,6 +560,19 @@ export default function SupervisorHub({
                         <span className="mono" style={{ fontWeight: 800, color: 'var(--navy)' }}>{ticket.ticketCode}</span>
                         <span className={`status-badge status-${ticket.severity}`}>{ticket.severity}</span>
                         <span className={`status-badge status-${ticket.status}`}>{ticket.status.replace(/_/g, ' ')}</span>
+                        {/* The readings came back inside their limits after the
+                            alert fired. The job is not finished: equipment that
+                            misbehaved and then settled is still due a look. */}
+                        {ticket.alertLifecycleStatus === 'RECOVERED' && (
+                          <span className="status-badge status-RECOVERED">
+                            Recovered — Inspection Pending
+                          </span>
+                        )}
+                        {ticket.autoFiled && (
+                          <span className="sup-auto-tag" title="Filed by the AWS rule engine">
+                            Auto-raised
+                          </span>
+                        )}
                       </div>
                       <div style={{ fontWeight: 700, marginTop: 4 }}>
                         {ticket.locomotiveName} — {config?.parameterRegister?.[ticket.subsystem]?.label || ticket.subsystem}

@@ -57,9 +57,12 @@ const maintenanceRequestSchema = new mongoose.Schema(
       required: true,
       enum: Object.values(ENGINEER_SPECIALTIES),
     },
+    // PREDICTIVE sits below WARNING: the reading is still inside its limits,
+    // but the cloud has forecast a crossing and held that forecast long enough
+    // for it to be worth a work order. A ticket only ever moves up this scale.
     severity: {
       type: String,
-      enum: ['WARNING', 'CRITICAL'],
+      enum: ['PREDICTIVE', 'WARNING', 'CRITICAL'],
       required: true,
     },
     source: {
@@ -78,6 +81,47 @@ const maintenanceRequestSchema = new mongoose.Schema(
       default: '',
       index: true,
     },
+    // Every AWS incident this ticket has absorbed. A forecast that crosses its
+    // threshold is republished by the cloud under a new incident id; it is the
+    // same job, so the id is appended here and the ticket is upgraded rather
+    // than a second work order being opened against the same equipment.
+    awsIncidentIds: {
+      type: [String],
+      default: [],
+      index: true,
+    },
+    // The cloud simulation/processing run the alert came from. Deduplication is
+    // scoped to it — run + locomotive + subsystem — so a ticket left open by an
+    // earlier run can never swallow or block a fault raised by the next one.
+    awsRunId: {
+      type: String,
+      default: '',
+      index: true,
+    },
+    // Where the underlying alert stands on the cloud right now.
+    //   ACTIVE    — the condition is still being reported
+    //   RECOVERED — the readings came back inside their limits
+    // A recovery never closes the ticket: equipment that misbehaved and then
+    // settled still has to be looked at, so the work order stays in the
+    // workflow and only an engineer's sign-off can end it.
+    alertLifecycleStatus: {
+      type: String,
+      enum: ['ACTIVE', 'RECOVERED'],
+      default: 'ACTIVE',
+      index: true,
+    },
+    // When the cloud first detected the condition behind this ticket, as
+    // opposed to createdAt, which is when we wrote the work order.
+    alertTriggeredAt: {
+      type: Date,
+      default: null,
+    },
+    // Raised by the rule engine without anyone asking, as opposed to a ticket a
+    // supervisor opened by hand from a predictive alert card.
+    autoFiled: {
+      type: Boolean,
+      default: false,
+    },
     // The named fault behind a correlated incident, e.g. GEARBOX_LUBRICATION_LOSS
     faultCode: {
       type: String,
@@ -94,6 +138,15 @@ const maintenanceRequestSchema = new mongoose.Schema(
     triggerReadings: {
       type: mongoose.Schema.Types.Mixed,
       default: {},
+    },
+    // The evidence exactly as the alert stated it — each reading with the limit
+    // it broke, or, for a forecast, the value predicted and how long that left.
+    // This is the historical record of the incident and is never refreshed from
+    // the live feed; the locomotive's current health is a separate thing and is
+    // shown separately.
+    triggerEvidence: {
+      type: [mongoose.Schema.Types.Mixed],
+      default: [],
     },
     // The Unified Health assessment as it stood the moment this fault was
     // raised. The live feed keeps rescoring the locomotive as the simulation

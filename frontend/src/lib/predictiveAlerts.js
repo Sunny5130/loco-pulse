@@ -4,9 +4,13 @@
  * AWS publishes three alert categories through one `/alerts` feed, which the
  * server proxies at /api/telemetry/aws-alerts. A PREDICTIVE alert is a forecast:
  * the reading is still inside its limits, but the cloud expects it to cross one,
- * and says roughly when. Nothing has gone wrong yet, so these never file a
- * ticket on their own and are never hidden behind a locomotive's health — a
- * healthy locomotive is exactly the one worth warning about.
+ * and says roughly when. These are never hidden behind a locomotive's health —
+ * a healthy locomotive is exactly the one worth warning about.
+ *
+ * A forecast that the cloud keeps reporting for a minute raises a maintenance
+ * request on the server, without anybody asking. The card then shows that
+ * request's number instead of an invitation to raise one; the manual button
+ * stays for the supervisor who wants to act before the minute is up.
  */
 
 /** PREDICTIVE < WARNING < CRITICAL. Yellow, orange, red. */
@@ -171,6 +175,11 @@ function toCard(alert, register) {
     threshold: forecastValue(alert?.threshold),
     etaSeconds,
     etaText: formatEta(etaSeconds),
+    // The cloud run this forecast belongs to, so a card is matched only to a
+    // ticket raised by the same run.
+    runId: String(
+      alert?.run_id || alert?.simulation_run_id || alert?.processing_run_id || alert?.session_id || ''
+    ),
     predictionSource: alert?.prediction_source || '',
     recommendation: alert?.maintenance_recommendation || '',
     possibleCauses: Array.isArray(alert?.possible_causes) ? alert.possible_causes : [],
@@ -208,6 +217,39 @@ export function selectPredictiveAlerts(payload, { register = {}, nodeIds = null 
     if (b.etaSeconds !== null) return 1;
     return a.nodeId.localeCompare(b.nodeId);
   });
+}
+
+/**
+ * The maintenance request already covering this alert, if there is one.
+ *
+ * The server stamps every incident id it has absorbed onto the ticket, so an
+ * exact id match is the first and best answer. Failing that, a ticket on the
+ * same locomotive and subsystem from the same cloud run is the same job — that
+ * is how a card finds the ticket raised for a forecast whose incident id the
+ * cloud has since replaced with an escalated one.
+ */
+export function findTicketForAlert(alert, requests = []) {
+  if (!alert || !Array.isArray(requests) || requests.length === 0) return null;
+
+  for (const ticket of requests) {
+    const ids = Array.isArray(ticket?.awsIncidentIds) ? ticket.awsIncidentIds : [];
+    if (ticket?.awsIncidentId === alert.incidentId || ids.includes(alert.incidentId)) {
+      return ticket;
+    }
+  }
+
+  for (const ticket of requests) {
+    if (!ticket || ticket.nodeId !== alert.nodeId || ticket.subsystem !== alert.subsystemKey) {
+      continue;
+    }
+    // A job that has been repaired and scheduled out is not this forecast.
+    if (ticket.status === 'SCHEDULED') continue;
+    // Different runs are different jobs, when the cloud names the run.
+    if (alert.runId && ticket.awsRunId && ticket.awsRunId !== alert.runId) continue;
+    return ticket;
+  }
+
+  return null;
 }
 
 /**
