@@ -40,6 +40,9 @@ export default function SupervisorHub({
   const [view, setView] = useState('dashboard');
   const [statusFilter, setStatusFilter] = useState('ALL');
   const [expandedTicketId, setExpandedTicketId] = useState(null);
+  // Faults this supervisor has already taken charge of. Off by default: once
+  // reserved, a job is out of the decision queue.
+  const [showReserved, setShowReserved] = useState(false);
   const [fleetHealth, setFleetHealth] = useState({});
   // The ticket whose "Detailed Explanation" panel is open, if any.
   const [explainTicket, setExplainTicket] = useState(null);
@@ -110,12 +113,24 @@ export default function SupervisorHub({
     [requests, user.state]
   );
 
+  // Reserving a fault is the supervisor saying "this one is mine", so it leaves
+  // the desk at that moment: the list then only ever holds what still needs a
+  // decision. It is not thrown away — dispatching to a depot is still done from
+  // this same card, so the reserved ones sit one click away behind the toggle
+  // in the desk header.
   const actionableTickets = useMemo(
-    () =>
-      zoneTickets.filter((t) =>
-        ['DETECTED', 'RESERVED_BY_SUPERVISOR', 'AMS_APPROVED'].includes(t.status)
-      ),
+    () => zoneTickets.filter((t) => ['DETECTED', 'AMS_APPROVED'].includes(t.status)),
     [zoneTickets]
+  );
+
+  const reservedTickets = useMemo(
+    () => zoneTickets.filter((t) => t.status === 'RESERVED_BY_SUPERVISOR'),
+    [zoneTickets]
+  );
+
+  const deskTickets = useMemo(
+    () => (showReserved ? [...actionableTickets, ...reservedTickets] : actionableTickets),
+    [actionableTickets, reservedTickets, showReserved]
   );
 
   // What the desk is actually holding, by how bad it is. A predictive request
@@ -508,7 +523,17 @@ export default function SupervisorHub({
               {actionableSeverityCounts.text ? ` — ${actionableSeverityCounts.text}.` : '.'}
             </div>
           </div>
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center' }}>
+            {/* Reserving clears a fault off this desk. The jobs that left this
+                way are still dispatched from here, so there has to be a way
+                back to them. */}
+            <button
+              type="button"
+              className={`btn btn-sm ${showReserved ? 'btn-primary' : 'btn-outline'}`}
+              onClick={() => setShowReserved((v) => !v)}
+            >
+              <Clock size={14} /> Reserved by me ({reservedTickets.length})
+            </button>
             {pipelineSummary.map((stage) => (
               <span key={stage.label} className={`status-badge ${stage.badgeClass}`}>
                 {stage.label}: {stage.count}
@@ -519,7 +544,7 @@ export default function SupervisorHub({
 
         {actionFeedback && <div className="alert-banner alert-info">{actionFeedback}</div>}
 
-        {healthError && actionableTickets.length > 0 && (
+        {healthError && deskTickets.length > 0 && (
           <div
             style={{
               marginBottom: 10,
@@ -535,13 +560,16 @@ export default function SupervisorHub({
           </div>
         )}
 
-        {actionableTickets.length === 0 ? (
+        {deskTickets.length === 0 ? (
           <div style={{ padding: 16, borderRadius: 8, background: '#f8fafc', color: 'var(--muted)', fontSize: '0.84rem' }}>
-            No requests are waiting for your immediate decision in {user.state}. Active depot repairs are being handled by your Assistant Maintenance Supervisors.
+            No requests are waiting for your immediate decision in {user.state}.
+            {reservedTickets.length > 0
+              ? ` ${reservedTickets.length} reserved ${reservedTickets.length === 1 ? 'request is' : 'requests are'} waiting to be dispatched — open "Reserved by me" above.`
+              : ' Active depot repairs are being handled by your Assistant Maintenance Supervisors.'}
           </div>
         ) : (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-            {actionableTickets.map((ticket) => {
+            {deskTickets.map((ticket) => {
               const matchingAmsId =
                 selectedAmsByTicket[ticket._id] ||
                 amsList.find((a) => a.depot === ticket.workshopDepot)?._id ||
@@ -639,7 +667,7 @@ export default function SupervisorHub({
                           runTicketAction(
                             ticket._id,
                             () => api.reserveRequest(ticket._id),
-                            `Reserved ${ticket.ticketCode}.`
+                            `Reserved ${ticket.ticketCode} — cleared off the decision desk. Open "Reserved by me" to dispatch it to a depot.`
                           )
                         }
                       >
