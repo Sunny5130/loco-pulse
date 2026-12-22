@@ -327,22 +327,106 @@ function formatReading(value, unit) {
   return u ? `${text} ${u}` : text;
 }
 
+/**
+ * The limit an alert is measured against, and which limit it is.
+ *
+ * A forecast names the level it expects to cross as `warning_threshold` or
+ * `critical_threshold`; a rule breach sends a plain `threshold`. Reading only
+ * `threshold` left every predictive alert with no limit at all, and labelling
+ * whatever turned up as "warning" mis-stated a critical one.
+ */
+function resolveThreshold(source, fallbackStatus) {
+  if (!source) return { value: null, kind: '' };
+
+  const warning = source.warning_threshold;
+  const critical = source.critical_threshold;
+  const plain = source.threshold;
+
+  if (warning !== undefined && warning !== null && warning !== '') {
+    return { value: warning, kind: 'WARNING' };
+  }
+  if (critical !== undefined && critical !== null && critical !== '') {
+    return { value: critical, kind: 'CRITICAL' };
+  }
+  if (plain !== undefined && plain !== null && plain !== '') {
+    // A bare threshold belongs to whichever tier the alert is reporting.
+    const s = mapAwsSeverity(fallbackStatus);
+    return { value: plain, kind: s === 'CRITICAL' ? 'CRITICAL' : 'WARNING' };
+  }
+  return { value: null, kind: '' };
+}
+
+/**
+ * Seconds until the forecast crossing.
+ *
+ * `estimated_remaining_seconds` is the direct answer; `estimated_crossing_at`
+ * is the same thing as a timestamp, and is used when the cloud sends only that.
+ */
+function resolveEtaSeconds(alert) {
+  const direct = Number(alert?.estimated_remaining_seconds);
+  if (Number.isFinite(direct) && direct > 0) return direct;
+
+  const at = Date.parse(alert?.estimated_crossing_at || alert?.estimated_crossing_time || '');
+  if (Number.isNaN(at)) return null;
+  const secs = (at - Date.now()) / 1000;
+  return secs > 0 ? secs : null;
+}
+
+/**
+ * Which way a reading broke its limit: 'low' or 'high'.
+ *
+ * The cloud states it in `direction` when it bothers to. When it does not, the
+ * two numbers say it plainly — oil level 45.98 against a 60 limit is *below*,
+ * and printing "above" there told the depot the opposite of the truth.
+ */
+function breachDirection(row) {
+  const stated = String(row?.direction || '').toLowerCase();
+  if (stated === 'low' || stated === 'below' || stated === 'under') return 'low';
+  if (stated === 'high' || stated === 'above' || stated === 'over') return 'high';
+
+  const observed = Number(row?.observed_value);
+  const threshold = Number(row?.threshold);
+  if (Number.isFinite(observed) && Number.isFinite(threshold)) {
+    return observed < threshold ? 'low' : 'high';
+  }
+  return 'high';
+}
+
+/**
+ * How far past its limit a reading sits, as a percentage of that limit.
+ * Null when either figure is missing, or when the limit is zero and a
+ * percentage of it would mean nothing.
+ */
+function overshootPercent(observed, threshold) {
+  const o = Number(observed);
+  const t = Number(threshold);
+  if (!Number.isFinite(o) || !Number.isFinite(t) || t === 0) return null;
+  return Number((Math.abs((o - t) / t) * 100).toFixed(2));
+}
+
 /** The readings behind an alert: the evidence rows, or the alert's own value. */
 function alertReadings(alert, subsystem) {
   const rows = Array.isArray(alert?.evidence) && alert.evidence.length > 0
-    ? alert.evidence
+    ? alert.evidence.map((row) => {
+        const limit = resolveThreshold(row, row?.status ?? alert?.current_status);
+        return { ...row, threshold: limit.value ?? row?.threshold, threshold_kind: limit.kind };
+      })
     : [
-        {
-          parameter: alert?.parameter,
-          // A predictive alert reports the reading it took as `current_value`;
-          // a rule breach reports it as `observed_value`.
-          observed_value: alert?.observed_value ?? alert?.current_value,
-          threshold: alert?.threshold,
-          direction: alert?.direction,
-          unit: alert?.unit,
-          subsystem: alert?.subsystem,
-          status: alert?.current_status,
-        },
+        (() => {
+          const limit = resolveThreshold(alert, alert?.current_status ?? alert?.peak_severity);
+          return {
+            parameter: alert?.parameter,
+            // A predictive alert reports the reading it took as `current_value`;
+            // a rule breach reports it as `observed_value`.
+            observed_value: alert?.observed_value ?? alert?.current_value,
+            threshold: limit.value,
+            threshold_kind: limit.kind,
+            direction: alert?.direction,
+            unit: alert?.unit,
+            subsystem: alert?.subsystem,
+            status: alert?.current_status,
+          };
+        })(),
       ];
 
   return rows.filter((row) => {
@@ -367,12 +451,14 @@ export function describeAlert(alert, subsystem) {
     const spec = registerParameter(alert?.subsystem || subsystem, alert?.parameter);
     const unit = alert?.unit || spec?.unit;
     const label = spec?.label || humanize(alert?.parameter) || 'Reading';
-    const eta = Number(alert?.estimated_remaining_seconds);
+    const eta = resolveEtaSeconds(alert);
+    const limit = resolveThreshold(alert, alert?.current_status ?? alert?.peak_severity);
+    const limitWord = limit.kind === 'CRITICAL' ? 'critical limit' : 'warning limit';
     const parts = [
       `now ${formatReading(alert?.current_value ?? alert?.observed_value, unit)}`,
       `predicted ${formatReading(alert?.predicted_value, unit)}`,
-      `threshold ${formatReading(alert?.threshold, unit)}`,
-      Number.isFinite(eta) && eta > 0 ? `≈${Math.round(eta)}s to crossing` : '',
+      limit.value === null ? '' : `${limitWord} ${formatReading(limit.value, unit)}`,
+      eta !== null ? `≈${Math.round(eta)}s to crossing` : '',
     ].filter(Boolean);
     return `${faultLabel || 'Predicted fault'} (predicted) — ${label} ${parts.join(', ')}`;
   }
@@ -381,8 +467,8 @@ export function describeAlert(alert, subsystem) {
   const parts = readings.map((row) => {
     const spec = registerParameter(row.subsystem || subsystem, row.parameter);
     const unit = row.unit || spec?.unit;
-    const direction = String(row.direction || '').toLowerCase() === 'low' ? 'below' : 'above';
     const label = spec?.label || humanize(row.parameter);
+    const direction = breachDirection(row) === 'low' ? 'below' : 'above';
     return `${label} ${formatReading(row.observed_value, unit)} ${direction} ${formatReading(
       row.threshold,
       unit
@@ -437,20 +523,34 @@ function buildTriggerEvidence(alerts, subsystem) {
       seen.add(key);
 
       const spec = registerParameter(row.subsystem || subsystem, row.parameter);
+      const observedValue = numberOrNull(row.observed_value ?? alert?.current_value);
+      const threshold = numberOrNull(row.threshold);
+      const direction = breachDirection(row);
+      const eta = predicted ? resolveEtaSeconds(alert) : null;
+
       rows.push({
         parameter: row.parameter,
         label: spec?.label || humanize(row.parameter) || 'Reading',
         unit: displayUnit(row.unit || spec?.unit || ''),
-        observedValue: numberOrNull(row.observed_value ?? alert?.current_value),
-        threshold: numberOrNull(row.threshold ?? alert?.threshold),
-        direction: String(row.direction || alert?.direction || '').toLowerCase() || null,
+        observedValue,
+        threshold,
+        // WARNING or CRITICAL — which limit this reading is measured against,
+        // so the panel never labels a critical limit as a warning one.
+        thresholdKind: row.threshold_kind || '',
+        direction,
+        // Worked out here, from the two numbers, so every surface that shows
+        // this evidence agrees on the figure.
+        overshootPercent: predicted ? null : overshootPercent(observedValue, threshold),
         status: predicted ? 'PREDICTIVE' : mapAwsSeverity(row.status ?? alert?.current_status),
         predictedValue: predicted ? numberOrNull(alert?.predicted_value) : null,
-        etaSeconds: predicted ? numberOrNull(alert?.estimated_remaining_seconds) : null,
+        etaSeconds: eta,
+        crossingAt: predicted
+          ? alert?.estimated_crossing_at || alert?.estimated_crossing_time || null
+          : null,
         predictionSource: predicted ? alert?.prediction_source || '' : '',
         incidentId: alert?.incident_id || '',
         faultCode: alert?.fault_code || '',
-        detectedAt: alert?.first_detected_at || alert?.detected_at || null,
+        detectedAt: alert?.opened_at || alert?.first_detected_at || alert?.detected_at || null,
       });
     }
   }
@@ -632,10 +732,18 @@ export function alertRunId(alert, fallback = '') {
   );
 }
 
-/** When the cloud first detected the condition, in epoch ms, or null. */
+/** When the cloud opened the incident, in epoch ms, or null. */
 function alertDetectedAt(alert) {
   const ms = Date.parse(
-    alert?.first_detected_at || alert?.detected_at || alert?.created_at || ''
+    alert?.opened_at || alert?.first_detected_at || alert?.detected_at || alert?.created_at || ''
+  );
+  return Number.isNaN(ms) ? null : ms;
+}
+
+/** When the cloud last re-published the forecast, in epoch ms, or null. */
+function lastForecastAt(alert) {
+  const ms = Date.parse(
+    alert?.last_forecast_at || alert?.last_predicted_at || alert?.last_updated || ''
   );
   return Number.isNaN(ms) ? null : ms;
 }
@@ -662,11 +770,14 @@ function prunePredictiveTracker(now) {
 /**
  * How long this forecast has stood, in ms.
  *
- * The cloud's own `first_detected_at` is preferred — it knows when the
- * prediction opened, and that survives a restart of this server — with our own
- * first sighting as the floor for a feed that sends no timestamp. A forecast
- * the cloud has already resolved is measured to its resolution, so an old
- * incident can never reach "sustained" just by sitting in the alert page.
+ * The cloud's own window is the answer: `last_forecast_at - opened_at` is how
+ * long it has gone on re-publishing the same prediction, which is exactly what
+ * "sustained" means. Measuring from our first sighting instead would restart
+ * the clock every time this server did, and measuring to `now` would let an
+ * incident the cloud stopped forecasting an hour ago look sustained merely for
+ * still being on the alert page.
+ *
+ * Our own first sighting is the fallback for a feed that sends neither stamp.
  */
 function predictiveSustainedMs(alert, trackKey, now, active) {
   let entry = predictiveFirstSeen.get(trackKey);
@@ -676,9 +787,15 @@ function predictiveSustainedMs(alert, trackKey, now, active) {
   }
   entry.lastSeenAt = now;
 
-  const detected = alertDetectedAt(alert);
-  if (detected !== null && detected < entry.firstSeenAt) entry.firstSeenAt = detected;
+  const openedAt = alertDetectedAt(alert);
+  const forecastAt = lastForecastAt(alert);
+  if (openedAt !== null && forecastAt !== null) {
+    return Math.max(0, forecastAt - openedAt);
+  }
 
+  // No pair of cloud stamps. Fall back to whichever start we do know, measured
+  // to now while the alert is live and to its resolution once it is not.
+  if (openedAt !== null && openedAt < entry.firstSeenAt) entry.firstSeenAt = openedAt;
   const endedAt = active ? now : alertUpdatedAt(alert) ?? now;
   return Math.max(0, endedAt - entry.firstSeenAt);
 }
@@ -776,6 +893,19 @@ async function applyAlertUpdateToTicket(ticket, { alerts, severity, lifecycle, s
       ...(ticket.triggerEvidence || []),
       ...buildTriggerEvidence(alerts, subsystem),
     ];
+
+    // An escalation is a new assessment of the equipment, not a footnote on the
+    // old one: a forecast scored P3 · Preventive that has since broken a limit
+    // is not still P3. The snapshot is re-taken so the priority, score and
+    // advice on the ticket describe the condition the depot now has to act on,
+    // while the readings above keep the whole history of how it got here.
+    const escalatedSnapshot = await captureHealthSnapshot(ticket.nodeId, subsystem, {
+      runId: ticket.awsRunId,
+      incidentId: ticket.awsIncidentId,
+      triggeredAt: new Date().toISOString(),
+    });
+    if (escalatedSnapshot) ticket.healthSnapshot = escalatedSnapshot;
+
     ticket.history.push({
       ...RULE_ENGINE_ACTOR,
       status: ticket.status,
@@ -862,8 +992,13 @@ async function fileTicketForAlertGroup({
     .sort((a, b) => a - b)[0];
 
   // Taken before the ticket is written, so the card on the ticket always
-  // shows the assessment that went with this alert.
-  const healthSnapshot = await captureHealthSnapshot(loco.nodeId, subsystem);
+  // shows the assessment that went with this alert — scored fresh, and stamped
+  // with the run and the incident it belongs to.
+  const healthSnapshot = await captureHealthSnapshot(loco.nodeId, subsystem, {
+    runId,
+    incidentId,
+    triggeredAt: detectedAtMs ? new Date(detectedAtMs).toISOString() : null,
+  });
 
   const ticket = await MaintenanceRequest.create({
     ticketCode: generateTicketCode(),
@@ -1489,7 +1624,11 @@ export function getAwsCloudStatus() {
  * cloud only rescores every few minutes, and data_status reports the age.
  */
 const UHA_TIMEOUT_MS = 25_000;
-const UHA_CACHE_MS = 5 * 60_000;
+// Short, deliberately. A ticket is judged on the assessment taken when it was
+// raised, and a five-minute cache meant a fault filed at 11:02 could be stamped
+// with how the locomotive looked at 10:58 — which is how subsystems that the
+// cloud had in fact scored kept arriving as UNKNOWN.
+const UHA_CACHE_MS = 10_000;
 // A serverless invocation has far less time than a long-lived server, so there
 // the fleet endpoint only gets a short try before we assemble the same view
 // from the per-locomotive endpoints, which answer in ~3s each and run in
@@ -1620,20 +1759,39 @@ export async function fetchUnifiedLocoHealth(nodeId, force = false) {
  * refreshed. Returns null when the cloud cannot be reached, in which case the
  * dashboards fall back to the live feed as before.
  */
-export async function captureHealthSnapshot(nodeId, subsystem = '') {
-  if (!isAwsCloudEnabled()) return null;
+export async function captureHealthSnapshot(nodeId, subsystem = '', incident = {}) {
+  if (!isAwsCloudEnabled()) {
+    return null;
+  }
 
-  const stamp = (row) => ({ ...row, nodeId, captured_at: new Date().toISOString() });
+  const stamp = (row) => ({
+    ...row,
+    nodeId,
+    captured_at: new Date().toISOString(),
+    // What this assessment was taken for, so a reader can tell whether it
+    // actually lines up with the incident rather than having to assume it does.
+    alert_context: {
+      subsystem: subsystem || null,
+      run_id: incident.runId || null,
+      incident_id: incident.incidentId || null,
+      triggered_at: incident.triggeredAt || null,
+    },
+  });
 
   // The detailed evidence behind the faulted subsystem: the readings that
   // broke their limits, the thresholds they broke, what the rule engine made
   // of them and what the ML side had (or had not) assessed. It is frozen with
   // the ticket so "Detailed Explanation" always reconstructs the alert, not
   // whatever the locomotive is doing by the time somebody opens it.
+  //
+  // Read fresh, never from cache: the whole value of this row is that it
+  // belongs to the moment the alert fired.
   let detail = null;
+  let fetchError = null;
   try {
-    detail = await fetchUnifiedLocoHealth(nodeId);
-  } catch {
+    detail = await fetchUnifiedLocoHealth(nodeId, true);
+  } catch (err) {
+    fetchError = err?.message || 'The cloud assessment could not be read.';
     detail = null;
   }
 
@@ -1643,9 +1801,61 @@ export async function captureHealthSnapshot(nodeId, subsystem = '') {
       ) || null
     : null;
 
+  /**
+   * Why there is no usable subsystem assessment, when there is none.
+   *
+   * An UNKNOWN with no explanation is the least useful thing a maintenance
+   * screen can show: it reads as a bug, and a depot cannot tell "the sensor is
+   * dead" from "the cloud was busy". Each case is named instead.
+   */
+  const unavailableReason = (() => {
+    if (fetchError) return { code: 'CLOUD_UNREACHABLE', detail: fetchError };
+    if (!subsystem) return null;
+    if (!detail) return { code: 'CLOUD_UNREACHABLE', detail: 'No assessment was returned.' };
+    if (!subsystemDetail) {
+      return {
+        code: 'SUBSYSTEM_NOT_ASSESSED',
+        detail: `The assessment covered ${(detail.subsystems || []).length} subsystem(s) and did not include ${subsystem.replace(/_/g, ' ')}.`,
+      };
+    }
+    const dataStatus = String(subsystemDetail.data_status || '').toUpperCase();
+    if (dataStatus === 'NO_DATA') {
+      return {
+        code: 'NO_DATA',
+        detail: 'The cloud received no readings for this subsystem in the scored window.',
+      };
+    }
+    const status = String(
+      subsystemDetail.current_status || subsystemDetail.status || ''
+    ).toUpperCase();
+    if (!status || status === 'UNKNOWN') {
+      const pa = subsystemDetail.predictive_assessment;
+      if (pa?.status) {
+        return {
+          code: 'ML_UNASSESSED',
+          detail: `The model reports ${String(pa.status).replace(/_/g, ' ').toLowerCase()}${
+            pa.reason ? ` (${String(pa.reason).replace(/_/g, ' ').toLowerCase()})` : ''
+          }; ${pa.available_history_windows ?? '—'} of ${pa.full_history_windows ?? '—'} history windows are available.`,
+        };
+      }
+      return { code: 'NOT_SCORED', detail: 'The cloud published no status for this subsystem.' };
+    }
+    return null;
+  })();
+
+  // The run the assessment was scored in, against the run the alert came from.
+  // When they disagree the assessment describes a different pass over the data,
+  // which is worth saying rather than presenting it as this incident's own.
+  const assessmentRunId = detail?.ml_run_id || null;
+  const runMismatch = Boolean(
+    incident.runId && assessmentRunId && String(assessmentRunId) !== String(incident.runId)
+  );
+
   const context = detail
     ? {
         subsystem_detail: subsystemDetail,
+        subsystem_key: subsystem || null,
+        unavailable_reason: unavailableReason,
         active_faults: (detail.active_faults || []).filter(
           (f) =>
             !subsystem ||
@@ -1655,24 +1865,72 @@ export async function captureHealthSnapshot(nodeId, subsystem = '') {
           assessed_at: detail.assessed_at || null,
           assessment_version: detail.assessment_version || null,
           scoring_policy_version: detail.scoring_policy_version || null,
-          ml_run_id: detail.ml_run_id || null,
+          ml_run_id: assessmentRunId,
+          alert_run_id: incident.runId || null,
+          run_mismatch: runMismatch,
+          // How far the assessment sits from the moment the alert fired.
+          lag_ms:
+            incident.triggeredAt && detail.assessed_at
+              ? Math.abs(Date.parse(detail.assessed_at) - Date.parse(incident.triggeredAt)) || null
+              : null,
           ml_processing: detail.ml_processing ?? null,
           predictive_warning_count: detail.predictive_warning_count ?? 0,
           anomaly_count: detail.anomaly_count ?? 0,
           assessment_quality: detail.assessment_quality || null,
         },
       }
-    : {};
+    : {
+        subsystem_detail: null,
+        subsystem_key: subsystem || null,
+        unavailable_reason: unavailableReason,
+      };
 
-  try {
-    const fleet = await fetchUnifiedFleetHealth();
-    const row = (fleet?.locomotives || []).find((r) => toLocalNodeId(r.locomotive_id) === nodeId);
-    if (row) return stamp({ ...row, ...context });
-  } catch {
-    // fall through to the per-locomotive assessment we already hold
+  // The fleet row carries maintenance_rank, which nothing here depends on, and
+  // scoring it costs 12-15s upstream. Now that the cache is ten seconds, asking
+  // for it would re-score the whole fleet on every ticket and stall the sync
+  // loop, so only an already-cached fleet payload is consulted — never a fetch.
+  const fleetRow = (fleetHealthCache.data?.locomotives || []).find(
+    (r) => toLocalNodeId(r.locomotive_id) === nodeId
+  );
+  if (fleetRow && detail) {
+    // The per-locomotive assessment was just read fresh, so it wins wherever
+    // the two disagree; the fleet row only fills in what it alone knows.
+    const h = detail.health || {};
+    const m = detail.maintenance || {};
+    return stamp({
+      ...fleetRow,
+      health_score: typeof h.score === 'number' ? h.score : fleetRow.health_score,
+      current_status: String(
+        h.status || h.current_status || fleetRow.current_status || 'UNKNOWN'
+      ).toUpperCase(),
+      score_status: h.score_status || fleetRow.score_status || 'AVAILABLE',
+      maintenance_priority: m.priority || fleetRow.maintenance_priority,
+      primary_issue: m.primary_issue ?? fleetRow.primary_issue ?? null,
+      data_status: h.data_status || fleetRow.data_status || 'UNKNOWN',
+      last_updated: h.last_updated || detail.assessed_at || fleetRow.last_updated || null,
+      recommended_action: (m.recommended_actions || [])[0] || fleetRow.recommended_action || null,
+      ...context,
+    });
   }
+  if (fleetRow && !detail) return stamp({ ...fleetRow, ...context });
 
-  if (!detail) return null;
+  // No assessment at all. The row is still written, carrying the reason, so
+  // the ticket can say why rather than showing a bare UNKNOWN.
+  if (!detail) {
+    return stamp({
+      locomotive_id: toAwsLocoId(nodeId),
+      health_score: null,
+      current_status: 'UNKNOWN',
+      score_status: 'UNAVAILABLE',
+      maintenance_priority: 'MONITORING_REQUIRED',
+      primary_issue: null,
+      affected_subsystem: subsystem || null,
+      data_status: 'UNKNOWN',
+      last_updated: null,
+      recommended_action: null,
+      ...context,
+    });
+  }
 
   const h = detail.health || {};
   const m = detail.maintenance || {};

@@ -98,6 +98,46 @@ export function formatReading(value, unit) {
   return u ? `${text} ${u}` : text;
 }
 
+/**
+ * The limit a forecast expects to cross, and which limit it is.
+ *
+ * The cloud names it `warning_threshold` or `critical_threshold`; only a rule
+ * breach sends a plain `threshold`. Reading `threshold` alone left every
+ * predictive card with no limit row at all, and calling whatever it found a
+ * "Warning threshold" mislabelled the critical ones.
+ */
+export function resolveThreshold(alert) {
+  const warning = forecastValue(alert?.warning_threshold);
+  if (warning !== null) return { value: warning, kind: 'WARNING', label: 'Warning threshold' };
+
+  const critical = forecastValue(alert?.critical_threshold);
+  if (critical !== null) return { value: critical, kind: 'CRITICAL', label: 'Critical threshold' };
+
+  const plain = forecastValue(alert?.threshold);
+  if (plain === null) return { value: null, kind: '', label: 'Threshold' };
+
+  const tier = upper(alert?.peak_severity) === 'CRITICAL' ? 'CRITICAL' : 'WARNING';
+  return {
+    value: plain,
+    kind: tier,
+    label: tier === 'CRITICAL' ? 'Critical threshold' : 'Warning threshold',
+  };
+}
+
+/**
+ * Seconds to the forecast crossing, from whichever field the cloud sent:
+ * the countdown itself, or the timestamp it counts down to.
+ */
+export function resolveEtaSeconds(alert) {
+  const direct = forecastValue(alert?.estimated_remaining_seconds);
+  if (direct !== null && direct > 0) return direct;
+
+  const at = Date.parse(alert?.estimated_crossing_at || alert?.estimated_crossing_time || '');
+  if (Number.isNaN(at)) return null;
+  const secs = (at - Date.now()) / 1000;
+  return secs > 0 ? secs : null;
+}
+
 /** "58 seconds", "4 min 20 sec", "1 hr 5 min". */
 export function formatEta(seconds) {
   const secs = forecastValue(seconds);
@@ -151,7 +191,8 @@ function toCard(alert, register) {
   const param = (spec?.parameters || []).find((p) => p.key === alert?.parameter) || null;
   const unit = alert?.unit || param?.unit || '';
   const nodeId = toNodeId(alert?.locomotive_id);
-  const etaSeconds = forecastValue(alert?.estimated_remaining_seconds);
+  const etaSeconds = resolveEtaSeconds(alert);
+  const limit = resolveThreshold(alert);
 
   return {
     // The cloud's own identity for the incident. It is stable while the
@@ -172,9 +213,12 @@ function toCard(alert, register) {
       `${param?.label || humanize(alert?.parameter) || 'Reading'} predicted to cross its threshold`,
     currentValue: readingValue(alert?.current_value ?? alert?.observed_value),
     predictedValue: forecastValue(alert?.predicted_value),
-    threshold: forecastValue(alert?.threshold),
+    threshold: limit.value,
+    thresholdKind: limit.kind,
+    thresholdLabel: limit.label,
     etaSeconds,
     etaText: formatEta(etaSeconds),
+    crossingAt: alert?.estimated_crossing_at || alert?.estimated_crossing_time || null,
     // The cloud run this forecast belongs to, so a card is matched only to a
     // ticket raised by the same run.
     runId: String(

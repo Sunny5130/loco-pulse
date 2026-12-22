@@ -92,8 +92,10 @@ function PredictiveAlertCard({
           label={`Predicted ${alert.parameterLabel.toLowerCase()}`}
           value={formatReading(alert.predictedValue, alert.unit)}
         />
+        {/* Named by whichever limit the cloud actually sent — a critical one
+            must never read as a warning. */}
         <ForecastRow
-          label="Warning threshold"
+          label={alert.thresholdLabel || 'Threshold'}
           value={formatReading(alert.threshold, alert.unit)}
         />
         <ForecastRow label="Estimated crossing" value={alert.etaText} />

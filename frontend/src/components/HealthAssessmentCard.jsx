@@ -67,32 +67,90 @@ function formatIst(value) {
   })} IST`;
 }
 
-export default function HealthAssessmentCard({ health, nodeId, compact = false }) {
+/**
+ * The assessment for one subsystem, pulled out of the locomotive's.
+ *
+ * A ticket is raised against a gearbox, not against a train. Showing the
+ * locomotive's roll-up on it produced the thing the depot kept complaining
+ * about: a HEALTHY 98.5/100 card sitting on top of a WARNING gearbox fault.
+ * When the snapshot carries the faulted subsystem's own row, that row is what
+ * the card shows; the locomotive-wide figures are the fallback and are
+ * labelled as such.
+ */
+function subsystemView(health, subsystemKey) {
+  const detail = health?.subsystem_detail;
+  const key = subsystemKey || health?.subsystem_key || null;
+  if (!detail || !key) return null;
+
+  const guidance = detail.maintenance_guidance || {};
+  const finding = (detail.condition_findings || [])[0] || null;
+
+  return {
+    scope: 'subsystem',
+    subsystemKey: key,
+    current_status: detail.current_status || detail.status || 'UNKNOWN',
+    health_score: typeof detail.health_score === 'number' ? detail.health_score : null,
+    score_status:
+      typeof detail.health_score === 'number' ? detail.score_status || 'AVAILABLE' : 'UNAVAILABLE',
+    maintenance_priority: guidance.priority || health?.maintenance_priority || 'MONITORING_REQUIRED',
+    primary_issue:
+      finding?.code ||
+      detail.primary_issue ||
+      (detail.parameters || []).find((p) =>
+        ['CRITICAL', 'WARNING'].includes(String(p.status).toUpperCase())
+      )?.name ||
+      null,
+    affected_subsystem: key,
+    recommended_action:
+      guidance.urgency ||
+      (detail.recommended_actions || [])[0] ||
+      finding?.maintenance_recommendation ||
+      null,
+    responsible_team: guidance.responsible_team || null,
+    data_status: detail.data_status || 'UNKNOWN',
+    last_updated: detail.last_updated || health?.last_updated || null,
+    assessment_coverage_percent: detail.assessment_coverage_percent ?? null,
+  };
+}
+
+/**
+ * `subsystem` names the subsystem a ticket was raised against. Given one, the
+ * card reports that subsystem's condition rather than the whole locomotive's.
+ */
+export default function HealthAssessmentCard({ health, nodeId, subsystem: subsystemKey = '', compact = false }) {
   if (!health) return null;
 
-  const status = health.current_status || health.health?.status;
+  const sub = subsystemView(health, subsystemKey);
+  const view = sub || health;
+  const scoped = Boolean(sub);
+
+  // Why there is no assessment, when the cloud could not produce one.
+  const reason = health.unavailable_reason || null;
+
+  const status = view.current_status || health.health?.status;
   const t = tone(status);
 
-  const rawScore = health.health_score ?? health.health?.score;
-  const scoreStatus = health.score_status || health.health?.score_status;
+  const rawScore = view.health_score ?? health.health?.score;
+  const scoreStatus = view.score_status || health.health?.score_status;
   const hasScore = typeof rawScore === 'number' && !Number.isNaN(rawScore) && scoreStatus !== 'UNAVAILABLE';
   // One decimal is as fine as the ring can show; whole scores stay whole.
   const score = hasScore ? Math.round(rawScore * 10) / 10 : null;
   const scoreText = hasScore ? String(score) : 'N/A';
 
-  const coverage = health.assessment_coverage_percent ?? health.health?.assessment_coverage_percent;
-  const isPartial = scoreStatus === 'PARTIAL' || health.data_status === 'PARTIAL';
+  const coverage =
+    view.assessment_coverage_percent ?? health.health?.assessment_coverage_percent;
+  const isPartial = scoreStatus === 'PARTIAL' || view.data_status === 'PARTIAL';
 
-  const priorityKey = health.maintenance_priority || health.maintenance?.priority || 'MONITORING_REQUIRED';
+  const priorityKey = view.maintenance_priority || health.maintenance?.priority || 'MONITORING_REQUIRED';
   const priority = PRIORITY_TEXT[priorityKey] || { label: titleCase(priorityKey), cls: 'unknown' };
 
-  const subsystem = health.affected_subsystem || health.maintenance?.affected_subsystem;
-  const issue = humanizeIssue(health.primary_issue, subsystem);
+  const subsystem = view.affected_subsystem || health.maintenance?.affected_subsystem;
+  const issue = humanizeIssue(view.primary_issue, subsystem);
   const action =
-    health.recommended_action || health.maintenance?.recommended_actions?.[0] || null;
+    view.recommended_action || health.maintenance?.recommended_actions?.[0] || null;
 
-  const dataStatus = (health.data_status || health.health?.data_status || 'UNKNOWN').toUpperCase();
-  const lastUpdated = health.last_updated || health.health?.last_updated;
+  const dataStatus = (view.data_status || health.health?.data_status || 'UNKNOWN').toUpperCase();
+  const lastUpdated = view.last_updated || health.health?.last_updated;
 
   // Ring geometry: the arc fills to the score, and sits empty when there is none.
   const radius = (RING.size - RING.stroke) / 2;
@@ -108,11 +166,39 @@ export default function HealthAssessmentCard({ health, nodeId, compact = false }
         <TrainFront size={17} />
         <span className="uha-head-id">{nodeId || health.nodeId || health.locomotive_id}</span>
         <span className="uha-head-sep" />
-        <span className="uha-head-title">Health Assessment</span>
-        {typeof health.maintenance_rank === 'number' && (
+        <span className="uha-head-title">
+          {scoped ? `${titleCase(sub.subsystemKey)} — Health Assessment` : 'Health Assessment'}
+        </span>
+        {/* Say plainly whose condition this is. A locomotive-wide roll-up on a
+            gearbox ticket is still useful, but it must not be mistaken for the
+            gearbox's own. */}
+        <span className={`uha-scope ${scoped ? 'sub' : 'loco'}`}>
+          {scoped ? 'This subsystem' : 'Locomotive-wide'}
+        </span>
+        {typeof health.maintenance_rank === 'number' && !scoped && (
           <span className="uha-rank">Fleet rank #{health.maintenance_rank}</span>
         )}
       </div>
+
+      {!scoped && subsystemKey && (
+        <div className="uha-reason">
+          <HelpCircle size={14} />
+          <span>
+            No separate assessment was stored for the {titleCase(subsystemKey)} on this request, so
+            the locomotive-wide figures are shown.
+            {reason?.detail ? ` ${reason.detail}` : ''}
+          </span>
+        </div>
+      )}
+
+      {scoped && String(status).toUpperCase() === 'UNKNOWN' && reason?.detail && (
+        <div className="uha-reason">
+          <HelpCircle size={14} />
+          <span>
+            <strong>Why this is unknown:</strong> {reason.detail}
+          </span>
+        </div>
+      )}
 
       <div className="uha-body">
         {/* Health index */}
@@ -190,6 +276,11 @@ export default function HealthAssessmentCard({ health, nodeId, compact = false }
           <div>
             <div className="uha-fact-label">Recommended Action</div>
             <div className="uha-action-text">{action}</div>
+            {sub?.responsible_team && (
+              <div className="uha-fact-label" style={{ marginTop: 4 }}>
+                Responsible team: {titleCase(sub.responsible_team)}
+              </div>
+            )}
           </div>
         </div>
       )}
@@ -209,6 +300,14 @@ export default function HealthAssessmentCard({ health, nodeId, compact = false }
         <span className="uha-foot-item">
           <CalendarClock size={13} /> Last Updated: <strong>{formatIst(lastUpdated)}</strong>
         </span>
+        {/* The assessment was scored in a different cloud run from the alert.
+            It still describes the machine, but not this incident's own pass. */}
+        {health.assessment?.run_mismatch && (
+          <span className="uha-foot-item">
+            <HelpCircle size={13} /> Scored in a different cloud run
+            {health.assessment.ml_run_id ? ` (${health.assessment.ml_run_id})` : ''}
+          </span>
+        )}
       </div>
     </div>
   );

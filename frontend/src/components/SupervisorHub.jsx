@@ -435,6 +435,9 @@ export default function SupervisorHub({
         <AlertExplanationPanel
           ticket={explainTicket}
           config={config}
+          // The live locomotive, so the panel can show today's readings beside
+          // the incident's own without confusing the two.
+          locomotive={locomotives.find((l) => l.nodeId === explainTicket.nodeId) || null}
           onClose={() => setExplainTicket(null)}
         />
       )}
@@ -647,6 +650,7 @@ export default function SupervisorHub({
                   <HealthAssessmentCard
                     health={ticket.healthSnapshot || fleetHealth[ticket.nodeId]}
                     nodeId={ticket.nodeId}
+                    subsystem={ticket.subsystem}
                   />
 
                   {ticket.status === 'AMS_APPROVED' && ticket.repairReport?.actionTaken && (

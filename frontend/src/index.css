@@ -3985,6 +3985,37 @@ input, select, textarea {
   color: var(--muted);
 }
 
+/* Whose condition this card reports: the faulted subsystem, or the whole loco. */
+.uha-scope {
+  margin-left: auto;
+  font-size: 0.63rem;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  border-radius: 999px;
+  padding: 2px 9px;
+}
+
+.uha-scope.sub { background: var(--blue-soft); color: var(--blue); }
+.uha-scope.loco { background: #f1f5f9; color: var(--muted); }
+
+/* Why an assessment is missing or locomotive-wide, in words. */
+.uha-reason {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  margin: 0 14px 10px;
+  padding: 7px 10px;
+  border-radius: 8px;
+  background: #f8fafc;
+  border: 1px solid var(--border);
+  font-size: 0.75rem;
+  color: var(--muted);
+  line-height: 1.45;
+}
+
+.uha-reason svg { flex-shrink: 0; margin-top: 2px; }
+
 .uha-body {
   display: flex;
   flex-wrap: wrap;
@@ -4405,6 +4436,31 @@ input, select, textarea {
 .axp-param.crit { border-color: #fecaca; background: #fff8f8; }
 .axp-param.warn { border-color: #fde68a; background: #fffdf5; }
 .axp-param.pred { border-color: #fde047; background: #fffef5; }
+
+/* Live readings, kept visually distinct from the frozen incident evidence. */
+.axp-live-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 9px;
+}
+
+.axp-live {
+  border: 1px dashed var(--border);
+  border-radius: 10px;
+  padding: 9px 11px;
+  background: #fbfdff;
+}
+
+.axp-live.crit { border-color: #fecaca; }
+.axp-live.warn { border-color: #fde68a; }
+.axp-live.ok { border-color: #bbf7d0; }
+
+.axp-live-value { font-size: 1.05rem; font-weight: 800; color: var(--text); margin-top: 2px; }
+.axp-live-value.crit { color: var(--red); }
+.axp-live-value.warn { color: #b45309; }
+.axp-live-value.ok { color: #15803d; }
+
+.axp-live-then { font-size: 0.7rem; color: var(--muted); margin-top: 3px; }
 
 .axp-param-label { font-size: 0.74rem; color: var(--muted); }
 .axp-param-value { font-size: 1.22rem; font-weight: 800; color: var(--text); }

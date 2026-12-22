@@ -106,6 +106,34 @@ function overshootPercent(observed, threshold) {
 }
 
 /**
+ * Which way a reading broke its limit: 'low' or 'high'.
+ *
+ * The cloud states it when it bothers to; when it does not, the two numbers
+ * say it plainly. Defaulting to "above" told the depot that an oil level of
+ * 45.98 against a 60 limit was running high — the opposite of the truth.
+ */
+function breachDirection(row) {
+  const stated = String(row?.direction || '').toLowerCase();
+  if (stated === 'low' || stated === 'below' || stated === 'under') return 'low';
+  if (stated === 'high' || stated === 'above' || stated === 'over') return 'high';
+
+  const observed = Number(row?.observed ?? row?.observedValue ?? row?.observed_value);
+  const threshold = Number(row?.threshold);
+  if (Number.isFinite(observed) && Number.isFinite(threshold)) {
+    return observed < threshold ? 'low' : 'high';
+  }
+  return 'high';
+}
+
+/** "Critical limit" / "Warning limit" / "Threshold", by which one was sent. */
+function limitLabel(row) {
+  const kind = String(row?.thresholdKind || row?.status || '').toUpperCase();
+  if (kind === 'CRITICAL') return 'Critical limit';
+  if (kind === 'WARNING') return 'Warning limit';
+  return 'Threshold';
+}
+
+/**
  * The first predictive insight the cloud published for this subsystem, in
  * whichever of the documented shapes it arrived in. Returns null when there is
  * no usable forecast — the panel then says so rather than drawing one.
@@ -245,7 +273,7 @@ function Stat({ label, value, tone = '' }) {
   );
 }
 
-export default function AlertExplanationPanel({ ticket, config, onClose }) {
+export default function AlertExplanationPanel({ ticket, config, locomotive = null, onClose }) {
   const [live, setLive] = useState(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
@@ -370,6 +398,43 @@ export default function AlertExplanationPanel({ ticket, config, onClose }) {
   const triggeredAt = ticket?.alertTriggeredAt || ticket?.createdAt;
   const recovered = ticket?.alertLifecycleStatus === 'RECOVERED';
 
+  /**
+   * What the subsystem is reading right now, straight off the live feed.
+   *
+   * Kept strictly apart from the evidence above. Both are true and they often
+   * disagree — the readings that tripped the alarm, and the readings the
+   * machine is producing today — and collapsing them into one list is how a
+   * supervisor ends up believing a fault never happened.
+   */
+  const liveReadings = useMemo(() => {
+    const sub = locomotive?.subsystems?.[subKey];
+    const values = sub?.latestValues || {};
+    const specs = register[subKey]?.parameters || [];
+    const statuses = sub?.parameterStatuses || {};
+
+    return Object.entries(values)
+      .map(([key, value]) => {
+        const spec = specs.find((p) => p.key === key);
+        const was = (Array.isArray(ticket?.triggerEvidence) ? ticket.triggerEvidence : []).find(
+          (r) => r.parameter === key
+        );
+        return {
+          parameter: key,
+          label: spec?.label || titleCase(key),
+          unit: spec?.unit || was?.unit || '',
+          value: Number(value),
+          status: String(statuses[key] || sub?.status || 'UNKNOWN').toUpperCase(),
+          thenValue: was?.observedValue ?? null,
+        };
+      })
+      .filter((r) => Number.isFinite(r.value));
+  }, [locomotive, subKey, register, ticket]);
+
+  const liveStatus = String(
+    locomotive?.subsystems?.[subKey]?.status || 'UNKNOWN'
+  ).toUpperCase();
+  const liveUpdatedAt = locomotive?.subsystems?.[subKey]?.lastUpdatedAt || null;
+
   const severity = String(ticket?.severity || subsystem?.current_status || '').toUpperCase();
   const tone = sev(severity);
   const hasBreach = breached.length > 0;
@@ -437,15 +502,13 @@ export default function AlertExplanationPanel({ ticket, config, onClose }) {
                   const tone = sev(row.status);
                   const predicted =
                     row.predictedValue !== null && row.predictedValue !== undefined;
+                  // The server works this out from the two numbers; older
+                  // tickets have it computed here instead.
                   const pct = predicted
                     ? null
-                    : overshootPercent(row.observedValue, row.threshold);
-                  const limitWord =
-                    String(row.status).toUpperCase() === 'CRITICAL'
-                      ? 'Critical limit'
-                      : String(row.status).toUpperCase() === 'WARNING'
-                      ? 'Warning limit'
-                      : 'Threshold';
+                    : row.overshootPercent ?? overshootPercent(row.observedValue, row.threshold);
+                  const direction = breachDirection(row);
+                  const limitWord = limitLabel(row);
                   const eta = etaText(row.etaSeconds);
 
                   return (
@@ -475,8 +538,8 @@ export default function AlertExplanationPanel({ ticket, config, onClose }) {
                         )}
                         {pct !== null && (
                           <span className={`axp-param-delta ${tone}`}>
-                            {row.direction === 'low' ? '↓' : '↑'} {pct.toFixed(2)}%{' '}
-                            {row.direction === 'low' ? 'below' : 'above'} limit
+                            {direction === 'low' ? '↓' : '↑'} {Number(pct).toFixed(2)}%{' '}
+                            {direction === 'low' ? 'below' : 'above'} limit
                           </span>
                         )}
                       </div>
@@ -496,6 +559,46 @@ export default function AlertExplanationPanel({ ticket, config, onClose }) {
                   </span>
                 </div>
               )}
+            </section>
+          )}
+
+          {/* ---- 0b. The same subsystem as it reads right now ---- */}
+          {liveReadings.length > 0 && (
+            <section className="axp-section">
+              <div className="axp-section-head">
+                <Activity size={16} /> {subLabel} readings now
+                <span className={`axp-chip sm ${sev(liveStatus)}`} style={{ marginLeft: 8 }}>
+                  {liveStatus}
+                </span>
+              </div>
+              <p className="axp-para">
+                Live telemetry{liveUpdatedAt ? `, last updated ${formatIst(liveUpdatedAt)}` : ''}.
+                This is the equipment's condition today and is <strong>not</strong> the evidence
+                this request was raised on — the figures above are, and they do not change.
+              </p>
+
+              <div className="axp-live-grid">
+                {liveReadings.map((r) => {
+                  const moved =
+                    r.thenValue !== null && Number.isFinite(Number(r.thenValue))
+                      ? Number(r.value) - Number(r.thenValue)
+                      : null;
+                  return (
+                    <div key={r.parameter} className={`axp-live ${sev(r.status)}`}>
+                      <div className="axp-param-label">{r.label}</div>
+                      <div className={`axp-live-value ${sev(r.status)}`}>
+                        {fmt(r.value, r.unit)}
+                      </div>
+                      {moved !== null && (
+                        <div className="axp-live-then">
+                          At detection {fmt(r.thenValue, r.unit)} ({moved >= 0 ? '+' : '−'}
+                          {fmt(Math.abs(moved), r.unit)})
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
             </section>
           )}
 
@@ -598,6 +701,7 @@ export default function AlertExplanationPanel({ ticket, config, onClose }) {
               <div className="axp-param-grid">
                 {breached.map((p) => {
                   const pct = overshootPercent(p.observed, p.threshold);
+                  const dir = breachDirection(p);
                   const ref = p.reference || {};
                   const scale = Number(ref.critical_threshold ?? p.threshold) * 1.25 || 1;
                   const fill = Math.max(4, Math.min(100, (Math.abs(p.observed) / scale) * 100));
@@ -615,8 +719,8 @@ export default function AlertExplanationPanel({ ticket, config, onClose }) {
                         </span>
                         {pct !== null && (
                           <span className={`axp-param-delta ${sev(p.status)}`}>
-                            {p.direction === 'low' ? '↓' : '↑'} {pct.toFixed(2)}%{' '}
-                            {p.direction === 'low' ? 'below' : 'above'} limit
+                            {dir === 'low' ? '↓' : '↑'} {pct.toFixed(2)}%{' '}
+                            {dir === 'low' ? 'below' : 'above'} limit
                           </span>
                         )}
                       </div>
